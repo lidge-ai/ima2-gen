@@ -5,7 +5,7 @@ import type { Express, Request, Response } from "express";
 import { McpConnectionManager } from "../lib/mcp/connectionManager.js";
 import { listProviders } from "../lib/mcp/providerRegistry.js";
 import { resolveProviderEndpoint } from "../lib/mcp/providerRegistry.js";
-import { getProviderModels } from "../lib/mcp/modelsCatalog.js";
+import { clearModelsCatalogCache, getProviderModels } from "../lib/mcp/modelsCatalog.js";
 import { ingestLiveTools } from "../lib/mcp/snapshotPipeline.js";
 import { requireRuntimeContext, type RouteRuntimeContext } from "../lib/runtimeContext.js";
 
@@ -100,7 +100,11 @@ export function registerMcpConnectionRoutes(app: Express, ctxRaw: RouteRuntimeCo
       const models = await getProviderModels(
         id,
         (provider, name, args, options) => manager.callTool(provider, name, args, options),
-        { signal: abort.signal },
+        {
+          signal: abort.signal,
+          snapshotDir: ctx.config.mcp.snapshotDir,
+          packageRoot: ctx.config.storage?.packageRoot,
+        },
       );
       res.json({ ok: true, models });
     } catch (error) {
@@ -119,9 +123,11 @@ export function registerMcpConnectionRoutes(app: Express, ctxRaw: RouteRuntimeCo
 
   app.post("/api/mcp/providers/:id/connect", async (req: Request, res: Response) => {
     try {
-      const status = await manager.connect(String(req.params.id));
-      if (status.state === "connected") await ingestAfterConnect(manager, ctx, String(req.params.id));
-      sendConnectionStatus(res, manager.status(String(req.params.id)));
+      const id = String(req.params.id);
+      const status = await manager.connect(id);
+      if (status.state === "connected") await ingestAfterConnect(manager, ctx, id);
+      clearModelsCatalogCache(id);
+      sendConnectionStatus(res, manager.status(id));
     } catch (error) {
       typedError(res, 400, errorCode(error), "MCP connect failed");
     }
@@ -134,6 +140,7 @@ export function registerMcpConnectionRoutes(app: Express, ctxRaw: RouteRuntimeCo
     try {
       const status = await manager.handleOAuthCallback(state, code);
       if (status.state === "connected") await ingestAfterConnect(manager, ctx, status.provider);
+      clearModelsCatalogCache(status.provider);
       const final = manager.status(status.provider);
       if (final.state !== "connected") return res.status(httpForState(final.state)).type("html").send(`<h2>ima2: 연결을 완료하지 못했습니다.</h2>`);
       res.type("html").send(`<h2>ima2: ${final.provider} 연결 완료. 이 창은 닫아도 됩니다.</h2>`);
@@ -144,9 +151,11 @@ export function registerMcpConnectionRoutes(app: Express, ctxRaw: RouteRuntimeCo
 
   app.post("/api/mcp/providers/:id/refresh", async (req: Request, res: Response) => {
     try {
-      const status = await manager.refresh(String(req.params.id));
-      if (status.state === "connected") await ingestAfterConnect(manager, ctx, String(req.params.id));
-      sendConnectionStatus(res, manager.status(String(req.params.id)));
+      const id = String(req.params.id);
+      const status = await manager.refresh(id);
+      if (status.state === "connected") await ingestAfterConnect(manager, ctx, id);
+      clearModelsCatalogCache(id);
+      sendConnectionStatus(res, manager.status(id));
     } catch (error) {
       typedError(res, 400, errorCode(error), "MCP refresh failed");
     }
@@ -154,7 +163,9 @@ export function registerMcpConnectionRoutes(app: Express, ctxRaw: RouteRuntimeCo
 
   app.delete("/api/mcp/providers/:id/connection", async (req: Request, res: Response) => {
     try {
-      const status = await manager.disconnect(String(req.params.id));
+      const id = String(req.params.id);
+      const status = await manager.disconnect(id);
+      clearModelsCatalogCache(id);
       res.json({ ok: true, status, note: "local tokens cleared; provider-side grant is not revoked" });
     } catch (error) {
       typedError(res, 400, errorCode(error), "MCP disconnect failed");
