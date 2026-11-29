@@ -205,6 +205,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/media-local-comfy.test.ts`
 - `tests/media-local-route.test.ts`
 - `tests/media-mask-convention.test.ts`
+- `tests/media-mcp-bridge.test.ts`
 - `tests/media-mp4-probe.test.ts`
 - `tests/media-price-quote.test.ts`
 - `tests/media-publish-input.test.ts`
