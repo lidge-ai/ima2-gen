@@ -48,6 +48,7 @@ import { registerWorkflowRoutes } from "./workflows.js";
 import { registerMediaToolRoutes } from "./mediaTools.js";
 import { registerMediaActionRoutes } from "./mediaActions.js";
 import { registerMediaVoiceRoutes } from "./mediaVoices.js";
+import { registerMediaProviderRoutes } from "./mediaProviders.js";
 import { registerStudioRoutes } from "./studios.js";
 import { registerShowcaseRoutes } from "./showcase.js";
 import { registerGenerationRequestLogRoutes } from "./generationRequestLog.js";
@@ -104,6 +105,7 @@ export function configureRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
   registerMediaToolRoutes(app, ctx);
   registerMediaActionRoutes(app, ctx);
   registerMediaVoiceRoutes(app, ctx);
+  registerMediaProviderRoutes(app, ctx);
   registerStudioRoutes(app, ctx);
   registerShowcaseRoutes(app, ctx);
   registerGenerationRequestLogRoutes(app, ctx);

@@ -31,8 +31,17 @@ export class McpAdapterError extends Error {
   }
 }
 
-export function requireConnectedMcp(ctx: MediaAdapterContext, provider: string, _errorPrefix: string): MediaMcpConnectionManager {
-  const descriptor = listProviders([provider]).find((entry) => entry.id === provider);
+export interface McpSessionCheckOptions {
+  descriptor?: { executable: boolean; lockReason?: string };
+}
+
+export function requireConnectedMcp(
+  ctx: MediaAdapterContext,
+  provider: string,
+  _errorPrefix: string,
+  options: McpSessionCheckOptions = {},
+): MediaMcpConnectionManager {
+  const descriptor = options.descriptor ?? listProviders([provider]).find((entry) => entry.id === provider);
   if (!descriptor || !descriptor.executable) {
     throw new McpAdapterError("LOCKED", descriptor?.lockReason ?? `${provider} MCP execution is locked`, { category: "auth", status: 403 });
   }
@@ -54,8 +63,12 @@ export function requireConnectedMcp(ctx: MediaAdapterContext, provider: string, 
   return manager;
 }
 
-export function validateMcpSession(ctx: MediaAdapterContext, provider: string): { ok: boolean; reason?: string } {
-  const descriptor = listProviders([provider]).find((entry) => entry.id === provider);
+export function validateMcpSession(
+  ctx: MediaAdapterContext,
+  provider: string,
+  options: McpSessionCheckOptions = {},
+): { ok: boolean; reason?: string } {
+  const descriptor = options.descriptor ?? listProviders([provider]).find((entry) => entry.id === provider);
   if (!descriptor || !descriptor.executable) {
     return { ok: false, reason: descriptor?.lockReason ?? `${provider} MCP execution is locked` };
   }

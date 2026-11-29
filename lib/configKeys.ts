@@ -42,6 +42,7 @@ export const WRITABLE_CONFIG_KEYS = new Set([
   "limits.maxParallel",
   "history.defaultPageSize",
   "history.maxPageCap",
+  "media.routingPolicy",
 ]);
 
 export const KEY_TO_ENV: Record<string, string> = {
@@ -73,11 +74,18 @@ export const KEY_TO_ENV: Record<string, string> = {
   "limits.maxParallel": "IMA2_MAX_PARALLEL",
   "limits.maxRefCount": "IMA2_MAX_REF_COUNT",
   "history.defaultPageSize": "IMA2_HISTORY_PAGE_SIZE",
+  "media.routingPolicy": "IMA2_MEDIA_ROUTING_POLICY",
 };
 
 const REDACT_PATTERN = /token|secret|apikey|password/i;
+const SENSITIVE_PATH_PATTERNS: readonly RegExp[] = [
+  /(?:^|\.)customMediaProviders\.[^.]+\.headers\..+$/i,
+  /(?:^|\.)mcp\.customProviders\.[^.]+\.env\..+$/i,
+];
 const ALWAYS_REDACT = new Set(["provider", "apiKey", "oauth.token", "oauth.refreshToken", "vertexServiceAccountJson"]);
 
 export function isSensitiveConfigKey(key: string): boolean {
-  return ALWAYS_REDACT.has(key) || REDACT_PATTERN.test(key);
+  return ALWAYS_REDACT.has(key)
+    || REDACT_PATTERN.test(key)
+    || SENSITIVE_PATH_PATTERNS.some((pattern) => pattern.test(key));
 }
