@@ -122,7 +122,21 @@ function handleActionRoutes(ctx: FixtureCtx, method: string, url: string, raw: s
     queueMicrotask(() => {
       for (const stream of ctx.streams) {
         stream.write(`event: progress\ndata: ${JSON.stringify({ jobId: reqId, status: "running", progress: 0.5 })}\n\n`);
-        stream.write(`event: done\ndata: ${JSON.stringify({ jobId: reqId, requestId: reqId, adapter: "mcp-runway", outputs: [{ filename: "action-out.mp4", url: "/generated/action-out.mp4", mediaType: "video", mimeType: "video/mp4" }], elapsed: 1.5 })}\n\n`);
+        const donePayload = data.action === "runway.edit-video-preview"
+          ? {
+            jobId: reqId, requestId: reqId, action: data.action, adapter: "runway-mcp",
+            outputs: [{ filename: "preview-kf.png", url: "/generated/preview-kf.png", mediaType: "image", mimeType: "image/png" }],
+            filename: "preview-kf.png", url: "/generated/preview-kf.png", mediaType: "image", elapsed: 1.2,
+            keyframeUrl: "https://cdn.runwayml.com/out/kf.png",
+            keyframeTimestampSeconds: 1.5,
+            nextArguments: { keyframeTimestampSeconds: 1.5, keyframeImageUrl: "https://cdn.runwayml.com/out/kf.png" },
+          }
+          : {
+            jobId: reqId, requestId: reqId, adapter: "mcp-runway",
+            outputs: [{ filename: "action-out.mp4", url: "/generated/action-out.mp4", mediaType: "video", mimeType: "video/mp4" }],
+            elapsed: 1.5,
+          };
+        stream.write(`event: done\ndata: ${JSON.stringify(donePayload)}\n\n`);
       }
     });
     return true;
@@ -226,6 +240,27 @@ test("mediaErrorHint guides MCP connect and OAuth logins without suggesting API 
   assert.equal(structured.code, "MCP_NOT_CONNECTED");
   assert.match(String(structured.hint), /ima2 media mcp connect/);
   assert.match(mediaErrorHint("MEDIA_KEY_MISSING", "auth") ?? "", /ima2 media keys set/);
+
+  // Non-auth OAuth errors must never be hijacked by login hints.
+  assert.match(mediaErrorHint("OPENAI_OAUTH_MODERATION", "moderation") ?? "", /safety filter/i);
+  assert.doesNotMatch(mediaErrorHint("OPENAI_OAUTH_MODERATION", "moderation") ?? "", /ima2 login/);
+  assert.match(mediaErrorHint("XAI_OAUTH_RATE_LIMITED", "rate-limit") ?? "", /Too many jobs/i);
+  assert.doesNotMatch(mediaErrorHint("XAI_OAUTH_RATE_LIMITED", "rate-limit") ?? "", /ima2 grok login/);
+  assert.match(mediaErrorHint("XAI_OAUTH_QUOTA", "quota") ?? "", /insufficient balance/i);
+  assert.doesNotMatch(mediaErrorHint("XAI_OAUTH_QUOTA", "quota") ?? "", /ima2 grok login/);
+  assert.equal(mediaErrorHint("OPENAI_OAUTH_INVALID_REQUEST", "invalid-request"), null);
+
+  // MEDIA_KEY_MISSING routes MCP and OAuth session messages to the right connect/login commands.
+  assert.match(mediaErrorHint("MEDIA_KEY_MISSING", "auth", "Connect Runway (MCP) to use runway-mcp") ?? "", /ima2 media mcp connect runway/);
+  assert.match(mediaErrorHint("MEDIA_KEY_MISSING", "auth", "Connect Higgsfield (MCP) to use higgsfield-mcp") ?? "", /ima2 media mcp connect higgsfield/);
+  assert.match(mediaErrorHint("MEDIA_KEY_MISSING", "auth", "Sign in to ChatGPT (GPT OAuth) to use openai-oauth") ?? "", /ima2 login/);
+  assert.match(mediaErrorHint("MEDIA_KEY_MISSING", "auth", "Sign in to Grok (xAI OAuth) to use xai-oauth") ?? "", /ima2 grok login/);
+  assert.doesNotMatch(mediaErrorHint("MEDIA_KEY_MISSING", "auth", "Connect Runway (MCP) to use runway-mcp") ?? "", /media keys set/);
+
+  // Action discovery/availability errors point to media actions / mcp connect.
+  assert.match(mediaErrorHint("MEDIA_ACTION_UNKNOWN", "not-found") ?? "", /ima2 media actions/);
+  assert.match(mediaErrorHint("MEDIA_ACTION_UNAVAILABLE", "invalid-request") ?? "", /ima2 media actions/);
+  assert.match(mediaErrorHint("MEDIA_ACTION_UNAVAILABLE", "invalid-request") ?? "", /ima2 media mcp connect/);
 });
 
 test("ima2 media models formats session and mcp routes distinctly", async () => {
@@ -411,6 +446,24 @@ test("MCP server dispatches media_mcp_status, media_mcp_connect, media_actions, 
       assert.equal(asyncAct.isError, undefined, JSON.stringify(asyncAct));
       assert.ok(JSON.stringify(asyncAct.content).includes("resource_link"));
       assert.ok(calls.some((c) => c.method === "POST" && c.url === "/api/media/inputs"));
+
+      const previewAct = await client.callTool({
+        name: "media_action",
+        arguments: {
+          action: "runway.edit-video-preview",
+          requestId: "mcp-preview-1",
+          params: { prompt: "make the jacket red", keyframeTimestampSeconds: 1.5 },
+          wait: true,
+        },
+      });
+      assert.equal(previewAct.isError, undefined, JSON.stringify(previewAct));
+      const previewOut = previewAct.structuredContent as Record<string, unknown>;
+      assert.equal(previewOut.keyframeUrl, "https://cdn.runwayml.com/out/kf.png");
+      assert.equal(previewOut.keyframeTimestampSeconds, 1.5);
+      assert.deepEqual(previewOut.nextArguments, {
+        keyframeTimestampSeconds: 1.5,
+        keyframeImageUrl: "https://cdn.runwayml.com/out/kf.png",
+      });
 
       const reused = await client.callTool({ name: "media_action", arguments: { action: "runway:generate_multishot_video", requestId: "reused-id" } });
       assert.equal(reused.isError, true);

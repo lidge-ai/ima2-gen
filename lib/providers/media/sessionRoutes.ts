@@ -6,6 +6,7 @@ import type { RuntimeContext } from "../../runtimeContext.js";
 import { loadGrokCredentials } from "../../xaiAuth.js";
 import type {
   MediaSessionOpened,
+  MediaSessionOpenOptions,
   MediaSessionProvider,
   MediaSessionProviderSnapshot,
   MediaSessionRuntime,
@@ -41,6 +42,7 @@ function grokRefreshTransport(
   initialToken: string,
   baseFetch: typeof fetch,
   secrets: string[],
+  onSecret?: (secret: string) => void,
 ): typeof fetch {
   let currentToken = initialToken;
   return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -58,7 +60,10 @@ function grokRefreshTransport(
     });
     const nextToken = refreshed.kind === "oauth" ? refreshed.token : refreshed.key;
     currentToken = nextToken;
-    if (nextToken && !secrets.includes(nextToken)) secrets.push(nextToken);
+    if (nextToken) {
+      if (!secrets.includes(nextToken)) secrets.push(nextToken);
+      onSecret?.(nextToken);
+    }
     return baseFetch(input, withBearer(nextToken));
   }) as typeof fetch;
 }
@@ -106,16 +111,17 @@ export function createMediaSessionRuntime(
         "xai-oauth": snapshotXaiOauth(ctx),
       };
     },
-    async open(provider: MediaSessionProvider, signal: AbortSignal): Promise<MediaSessionOpened> {
+    async open(provider: MediaSessionProvider, signal: AbortSignal, options?: MediaSessionOpenOptions): Promise<MediaSessionOpened> {
       if (provider === "openai-oauth") {
         return { apiKey: "gpt-oauth-session", fetch: oauthTransport(ctx), baseUrl: OPENAI_API };
       }
       const credential = await resolveGrokCredential(ctx, "grok", { signal });
       const token = credential.kind === "oauth" ? credential.token : credential.key;
       const secrets = token ? [token] : [];
+      if (token) options?.onSecret?.(token);
       return {
         apiKey: token,
-        fetch: grokRefreshTransport(ctx, token, baseFetch, secrets),
+        fetch: grokRefreshTransport(ctx, token, baseFetch, secrets, options?.onSecret),
         secrets,
       };
     },

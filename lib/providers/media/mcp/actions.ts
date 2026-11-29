@@ -291,16 +291,48 @@ async function save3dOutput(generatedDir: string, buffer: Buffer, metadata: Reco
   return { kind: "3d", mediaType: "3d", filename, url: `/generated/${encodeURIComponent(filename)}`, mimeType, bytes: buffer.length };
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 5;
+
+async function fetchValidatedOutput(
+  rawUrl: string,
+  fetchImpl: typeof fetch,
+  assertTarget: AssertPublicTarget,
+  signal: AbortSignal,
+): Promise<{ res: Response; finalUrl: string }> {
+  let currentUrl = await validateOutputUrl(rawUrl, assertTarget);
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    const res = await fetchImpl(currentUrl, { signal, redirect: "manual" });
+    if (!REDIRECT_STATUSES.has(res.status)) return { res, finalUrl: currentUrl };
+    await res.body?.cancel().catch(() => {});
+    if (hop >= MAX_REDIRECT_HOPS) {
+      throw new MediaJobError("MEDIA_DOWNLOAD_FAILED", "Output download exceeded redirect limit", { status: 502, category: "upstream" });
+    }
+    const location = res.headers.get("location")?.trim();
+    if (!location) {
+      throw new MediaJobError("MEDIA_DOWNLOAD_FAILED", "Output download redirect missing Location header", { status: 502, category: "upstream" });
+    }
+    let nextUrl: string;
+    try {
+      nextUrl = new URL(location, currentUrl).toString();
+    } catch {
+      throw new McpAdapterError("OUTPUT_URL_INVALID", "MCP output redirect Location is malformed", { category: "invalid-request", status: 400 });
+    }
+    currentUrl = await validateOutputUrl(nextUrl, assertTarget);
+  }
+  throw new MediaJobError("MEDIA_DOWNLOAD_FAILED", "Output download exceeded redirect limit", { status: 502, category: "upstream" });
+}
+
 async function persistActionUrls(
   deps: MediaActionDeps, prepared: PreparedMediaAction, urls: readonly string[], metadata: Record<string, unknown>, signal: AbortSignal,
 ): Promise<SavedActionOutput[]> {
   const assertTarget = deps.assertTarget ?? assertPublicHttps;
+  const fetchImpl = deps.fetch ?? globalThis.fetch;
   const limit = deps.maxDownloadBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
   const kind = prepared.outputKind === "none" ? "image" : prepared.outputKind;
   const outputs: SavedActionOutput[] = [];
   for (const rawUrl of urls) {
-    const safeUrl = await validateOutputUrl(rawUrl, assertTarget);
-    const res = await (deps.fetch ?? globalThis.fetch)(safeUrl, { signal });
+    const { res, finalUrl } = await fetchValidatedOutput(rawUrl, fetchImpl, assertTarget, signal);
     if (!res.ok) throw new MediaJobError("MEDIA_DOWNLOAD_FAILED", `Output download failed with HTTP ${res.status}`, { status: 502, category: "upstream" });
     const buffer = Buffer.from(await res.arrayBuffer());
     if (buffer.length === 0) throw new MediaJobError("MEDIA_DOWNLOAD_FAILED", "Provider output is empty", { status: 502, category: "upstream" });
@@ -309,8 +341,8 @@ async function persistActionUrls(
       outputs.push(await save3dOutput(deps.generatedDir, buffer, metadata));
       continue;
     }
-    const candidates = [baseMime(res.headers.get("content-type")), mimeFromName(safeUrl), sniffMime(buffer), guessOutputMime(safeUrl, kind)];
-    const mimeType = candidates.find((m) => m && extFromMime(m)) ?? guessOutputMime(safeUrl, kind);
+    const candidates = [baseMime(res.headers.get("content-type")), mimeFromName(finalUrl), sniffMime(buffer), guessOutputMime(finalUrl, kind)];
+    const mimeType = candidates.find((m) => m && extFromMime(m)) ?? guessOutputMime(finalUrl, kind);
     outputs.push(await saveOutput(deps as unknown as MediaRunnerDeps, kind, { buffer, mimeType }, metadata) as SavedActionOutput);
   }
   return outputs;

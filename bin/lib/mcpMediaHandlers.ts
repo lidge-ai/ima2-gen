@@ -8,6 +8,7 @@ const outputFields = ["filename", "url", "mediaType", "mimeType", "createdAt", "
 const jobFields = ["requestId", "kind", "status", "startedAt", "finishedAt", "errorCode", "model", "adapter", "workflow", "progress", "phase", "phaseAt"];
 const metaFields = ["adapter", "model", "workflow", "sessionId", "kind", "filename"];
 const doneFields = ["requestId", "jobId", "model", "adapter", "workflow", "estimate", "steps", "filename", "url", "mediaType", "elapsed"];
+const actionExtraFields = ["keyframeUrl", "keyframeTimestampSeconds", "nextArguments"];
 
 function record(value: unknown): Dict {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Dict : {};
@@ -99,7 +100,7 @@ async function mediaAction(base: string, args: Dict, options: HandlerOptions): P
       data: data.data,
     };
   }
-  return { sync: false, action: data.action ?? action, ...projectCompletion(data) };
+  return { sync: false, action: data.action ?? action, ...projectCompletion(data), ...pick(data, actionExtraFields) };
 }
 export async function handleMedia(base: string, name: string, args: Dict, options: HandlerOptions): Promise<Dict> {
   switch (name) {

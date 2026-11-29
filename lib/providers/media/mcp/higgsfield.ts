@@ -177,7 +177,7 @@ export const HIGGSFIELD_MCP_SPECS: readonly MediaModelSpec[] = [
       resolutions: ["1080p", "2160p", "2k", "4k"],
       aspectRatios: [...TOPAZ_RATIOS],
       inputs: [{ role: "source-video", min: 1, max: 1 }],
-      taskFields: { "video-upscale": { accepts: ["resolution", "aspectRatio"], resolutions: ["1080p", "2160p"], aspectRatios: [...TOPAZ_RATIOS] } },
+      taskFields: { "video-upscale": { accepts: ["resolution", "aspectRatio"], aspectRatios: [...TOPAZ_RATIOS] } },
       options: UPSCALE_VIDEO_OPTIONS,
     },
     pricing: [], docsUrl: DOCS_URL,

@@ -57,9 +57,9 @@ export async function prepareMediaJob(deps: MediaRunnerDeps, body: MediaJobBody)
   return { adapter: selection.adapter, spec: selection.spec, request, credential };
 }
 
-function emitter(requestId: string, secrets: readonly string[]) {
+function emitter(requestId: string, getSecrets: () => readonly string[]) {
   return (event: string, data: Record<string, unknown>) => {
-    const safe = redactDeep({ requestId, jobKind: "media", ...data }, secrets);
+    const safe = redactDeep({ requestId, jobKind: "media", ...data }, getSecrets());
     if (event === "done" || event === "error") publishJobEvent(requestId, event, safe);
     else publish(requestId, event, safe);
   };
@@ -106,9 +106,16 @@ async function cancelUpstream(adapter: MediaProviderAdapter, actx: MediaAdapterC
 
 interface ExecState { job: MediaJobRef | null; finish: { status?: string; httpStatus?: number; errorCode?: string; canceled?: boolean; meta?: Record<string, unknown> } }
 
-async function runToCompletion(deps: MediaRunnerDeps, prepared: PreparedMediaJob, opts: MediaLaunchOptions, actx: MediaAdapterContext, state: ExecState): Promise<MediaJobResult> {
+async function runToCompletion(
+  deps: MediaRunnerDeps,
+  prepared: PreparedMediaJob,
+  opts: MediaLaunchOptions,
+  actx: MediaAdapterContext,
+  state: ExecState,
+  getSecrets: () => readonly string[],
+): Promise<MediaJobResult> {
   const { adapter, spec, credential } = prepared;
-  const emit = emitter(opts.requestId, credential.secrets);
+  const emit = emitter(opts.requestId, getSecrets);
   const startedAt = Date.now();
   setJobPhase(opts.requestId, "streaming");
   const request = await uploadInputs(adapter, actx, prepared.request);
@@ -116,14 +123,14 @@ async function runToCompletion(deps: MediaRunnerDeps, prepared: PreparedMediaJob
   state.job = job;
   emit("submitted", { model: spec.id, adapter: adapter.id, providerJobId: job.providerJobId });
   const terminal = await pollUntilTerminal({
-    deps, adapter, actx, job, signal: actx.signal!, secrets: credential.secrets,
+    deps, adapter, actx, job, signal: actx.signal!, secrets: getSecrets,
     onProgress: (p) => emit("progress", {
       status: p.status, progress: typeof p.progress === "number" ? p.progress : null,
       ...(typeof p.detail === "string" && p.detail ? { detail: p.detail.slice(0, 200) } : {}),
     }),
   });
   // A failed state already carries a normalized error; only strip secrets from its message.
-  if (terminal.status === "failed") throw mediaJobErrorFromProvider({ ...terminal.error, message: redactSecrets(String(terminal.error.message ?? ""), credential.secrets) });
+  if (terminal.status === "failed") throw mediaJobErrorFromProvider({ ...terminal.error, message: redactSecrets(String(terminal.error.message ?? ""), getSecrets()) });
   if (terminal.status === "canceled") throw new MediaJobError("MEDIA_UPSTREAM_CANCELED", "The provider canceled the job", { status: 502, category: "upstream" });
   // Download headers can carry the key (Gemini file URIs); never let them reach events or logs.
   for (const out of terminal.outputs) credential.secrets.push(...Object.values(out.downloadHeaders ?? {}));
@@ -153,28 +160,46 @@ async function executeMediaJob(deps: MediaRunnerDeps, prepared: PreparedMediaJob
     ...(deps.mcpConnectionManager ? { mcpConnectionManager: deps.mcpConnectionManager } : {}),
   };
   const state: ExecState = { job: null, finish: {} };
+  let openedSecrets: readonly string[] | undefined;
+  const addSecret = (secret: string) => {
+    if (secret && !credential.secrets.includes(secret)) credential.secrets.push(secret);
+  };
+  const liveSecrets = (): readonly string[] => {
+    if (openedSecrets?.length) {
+      for (const secret of openedSecrets) addSecret(secret);
+    }
+    return credential.secrets;
+  };
   try {
     if (adapter.credential.sessionProvider) {
       if (!deps.sessionRuntime) {
         throw new MediaJobError("MEDIA_KEY_MISSING", `Sign in to ${adapter.label} to use ${adapter.id}`, { status: 400, category: "auth" });
       }
-      const opened = await deps.sessionRuntime.open(adapter.credential.sessionProvider, controller.signal);
-      if (opened.secrets?.length) credential.secrets.push(...opened.secrets);
+      const opened = await deps.sessionRuntime.open(adapter.credential.sessionProvider, controller.signal, {
+        onSecret: (secret) => {
+          addSecret(secret);
+          if (secret) actx.apiKey = secret;
+        },
+      });
+      openedSecrets = opened.secrets;
+      if (opened.secrets?.length) {
+        for (const secret of opened.secrets) addSecret(secret);
+      }
       actx.apiKey = opened.apiKey;
       if (opened.fetch) actx.fetch = opened.fetch;
       if (opened.baseUrl) actx.baseUrl = opened.baseUrl;
     }
-    return await runToCompletion(deps, prepared, opts, actx, state);
+    return await runToCompletion(deps, prepared, opts, actx, state, liveSecrets);
   } catch (error) {
     if (controller.signal.aborted || isJobCanceled(opts.requestId)) {
       state.finish = { canceled: true, httpStatus: 499, errorCode: "GENERATION_CANCELED" };
       await cancelUpstream(adapter, actx, state.job);
       throw makeGenerationCanceledError();
     }
-    const err = adapterJobError(adapter, error, credential.secrets);
+    const err = adapterJobError(adapter, error, liveSecrets());
     // The terminal job carries category and retryable so a reloaded UI can offer the same next step as the live event.
     state.finish = { status: "error", httpStatus: err.status, errorCode: err.code, meta: { category: err.category, retryable: err.retryable } };
-    emitter(opts.requestId, credential.secrets)("error", { code: err.code, error: err.message, status: err.status, category: err.category, retryable: err.retryable, adapter: adapter.id });
+    emitter(opts.requestId, liveSecrets)("error", { code: err.code, error: err.message, status: err.status, category: err.category, retryable: err.retryable, adapter: adapter.id });
     logEvent("media", "failed", { requestId: opts.requestId, adapter: adapter.id, code: err.code, category: err.category });
     throw err;
   } finally {

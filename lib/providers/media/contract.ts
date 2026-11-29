@@ -40,9 +40,13 @@ export interface MediaSessionOpened {
   secrets?: readonly string[];
 }
 
+export interface MediaSessionOpenOptions {
+  onSecret?: (secret: string) => void;
+}
+
 export interface MediaSessionRuntime {
   snapshot(): Readonly<Record<string, MediaSessionProviderSnapshot>>;
-  open(provider: MediaSessionProvider, signal: AbortSignal): Promise<MediaSessionOpened>;
+  open(provider: MediaSessionProvider, signal: AbortSignal, options?: MediaSessionOpenOptions): Promise<MediaSessionOpened>;
 }
 
 export type MediaKind = "image" | "video" | "audio";

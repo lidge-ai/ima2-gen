@@ -325,3 +325,86 @@ test("createMediaSessionRuntime.snapshot inspects isolated session files without
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test("xai-oauth redacts refreshed bearer tokens after a 401 refresh followed by an error", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ima2-xai-refresh-redact-"));
+  const INITIAL_TOKEN = "grok-initial-bearer-token-1111111111";
+  const REFRESHED_TOKEN = "grok-refreshed-bearer-token-2222222222";
+  try {
+    const authFile = join(root, ".progrok", "auth.json");
+    await mkdir(join(root, ".progrok"), { recursive: true });
+    await writeFile(
+      authFile,
+      JSON.stringify({ accessToken: INITIAL_TOKEN, refreshToken: "grok-ref-1", expiresAt: Date.now() + 3_600_000 }),
+    );
+
+    const seenAuth: Array<string | null> = [];
+    const baseFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const auth = new Headers(init?.headers).get("authorization");
+      seenAuth.push(auth);
+      if (seenAuth.length === 1) {
+        // Simulate refreshed credentials landing on disk before resolveGrokCredential runs forceRefresh.
+        await writeFile(
+          authFile,
+          JSON.stringify({ accessToken: REFRESHED_TOKEN, refreshToken: "grok-ref-2", expiresAt: Date.now() + 3_600_000 }),
+        );
+        return new Response(JSON.stringify({ error: `expired ${INITIAL_TOKEN}` }), { status: 401 });
+      }
+      return new Response(
+        JSON.stringify({ error: `upstream rejected ${REFRESHED_TOKEN} after ${INITIAL_TOKEN}` }),
+        { status: 500 },
+      );
+    }) as typeof fetch;
+
+    const runtimeCtx = {
+      oauthTransport: "proxy" as const,
+      oauthReadyState: "ready" as const,
+      grokAuthHomeDir: root,
+      config: { ...config, storage: { ...config.storage, configDir: root } },
+    } as never;
+    const sessionRuntime = createMediaSessionRuntime(runtimeCtx, baseFetch);
+    const deps = {
+      registry: new MediaRegistry([xaiOauth]),
+      generatedDir: join(root, "generated"),
+      inputsDir: join(root, "inputs"),
+      configFile: join(root, "no-config.json"),
+      env: {},
+      fetch: baseFetch,
+      sessionRuntime,
+      thumbnails: false,
+      sleep: async () => undefined,
+    };
+
+    const events: { jobId: string; event: string; data: Record<string, unknown> }[] = [];
+    const unsub = subscribe((ev) => events.push({ jobId: ev.jobId, event: ev.event, data: ev.data }));
+    try {
+      const prepared = await prepareMediaJob(deps, {
+        model: "xai/grok-image",
+        adapter: "xai-oauth",
+        task: "text-to-image",
+        prompt: "aurora over mountains",
+        inputs: [],
+      });
+      let caught: Error | undefined;
+      try {
+        await launchMediaJob(deps, prepared, { requestId: "sess-xai-refresh-fail" }).done;
+      } catch (err) {
+        caught = err as Error;
+      }
+      assert.ok(caught, "expected job to fail after replay 500");
+      assert.deepEqual(seenAuth, [`Bearer ${INITIAL_TOKEN}`, `Bearer ${REFRESHED_TOKEN}`]);
+      assert.equal(caught.message.includes(INITIAL_TOKEN), false, "initial token leaked in error message");
+      assert.equal(caught.message.includes(REFRESHED_TOKEN), false, "refreshed token leaked in error message");
+
+      const errEvent = events.find((e) => e.jobId === "sess-xai-refresh-fail" && e.event === "error");
+      assert.ok(errEvent, "error SSE event emitted");
+      const serialized = JSON.stringify(events);
+      assert.equal(serialized.includes(INITIAL_TOKEN), false, "initial token leaked in SSE events");
+      assert.equal(serialized.includes(REFRESHED_TOKEN), false, "refreshed token leaked in SSE events");
+    } finally {
+      unsub();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});

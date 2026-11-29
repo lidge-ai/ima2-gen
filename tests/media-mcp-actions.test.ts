@@ -13,13 +13,16 @@ const configDir = await mkdtemp(join(tmpdir(), "ima2-mcp-actions-cfg-"));
 process.env.IMA2_CONFIG_DIR = configDir;
 
 const { config } = await import("../config.ts");
+const { closeDb } = await import("../lib/db.ts");
 const { subscribe } = await import("../lib/eventBus.ts");
 const { checkActionCallable } = await import("../lib/mcp/mediaWorkflowRouter.ts");
 const { MEDIA_ACTION_SPECS } = await import("../lib/providers/media/mcp/actionSpecs.ts");
+const { registerHistoryRoutes } = await import("../routes/history.ts");
 const { registerMediaRoutes } = await import("../routes/media.ts");
 const { registerMediaActionRoutes } = await import("../routes/mediaActions.ts");
 
 test.after(async () => {
+  closeDb();
   await rm(configDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
@@ -92,6 +95,7 @@ async function startTestApp(opts: {
   };
   const app = express();
   app.use(express.json());
+  registerHistoryRoutes(app, ctx as never);
   registerMediaRoutes(app, ctx as never, { thumbnails: false });
   registerMediaActionRoutes(app, ctx as never, {
     assertTarget: allowPublicHttps,
@@ -163,6 +167,25 @@ test("GET /api/media/actions lists all 12 actions with frozen contract and honor
       assert.equal(presets.state, "disconnected");
       assert.equal(presets.readOnly, true);
       assert.equal(presets.billed, false);
+
+      // Server-side ?provider= filter & validation
+      const rwOnly = await (await fetch(`${srv.base}/api/media/actions?provider=runway`)).json() as { actions: Array<{ provider: string }> };
+      assert.ok(rwOnly.actions.length > 0);
+      assert.ok(rwOnly.actions.every((a) => a.provider === "runway"));
+      assert.equal(rwOnly.actions.length, MEDIA_ACTION_SPECS.filter((s) => s.provider === "runway").length);
+
+      const hfOnly = await (await fetch(`${srv.base}/api/media/actions?provider=higgsfield`)).json() as { actions: Array<{ provider: string }> };
+      assert.ok(hfOnly.actions.length > 0);
+      assert.ok(hfOnly.actions.every((a) => a.provider === "higgsfield"));
+      assert.equal(hfOnly.actions.length, MEDIA_ACTION_SPECS.filter((s) => s.provider === "higgsfield").length);
+
+      const badProvider = await fetch(`${srv.base}/api/media/actions?provider=bogus`);
+      assert.equal(badProvider.status, 400);
+      assert.deepEqual(await badProvider.json(), {
+        ok: false,
+        code: "MEDIA_ACTION_INVALID_PARAMS",
+        error: "provider must be runway or higgsfield",
+      });
     } finally {
       await srv.close();
     }
@@ -458,6 +481,72 @@ test("POST /api/media/actions runs Higgsfield motion-control, reframe, outpaint,
       assert.equal(sidecar.requestId, "req_3d_1");
       const g3dParams = calls.find((c) => c.name === "generate_3d")!.args.params as Record<string, unknown>;
       assert.equal("get_cost" in g3dParams, false);
+
+      // Default gallery excludes .glb; requestId / includeAudio exposes it for media_result.
+      const defaultGallery = await (await fetch(`${srv.base}/api/history`)).json() as { items: Array<{ filename: string; mediaType: string }> };
+      assert.equal(defaultGallery.items.some((item) => item.filename === glbFilename), false);
+
+      const byRequestId = await (await fetch(`${srv.base}/api/history?requestId=req_3d_1&includeAudio=true`)).json() as {
+        items: Array<{ filename: string; mediaType: string; requestId: string; thumb: string | null }>;
+      };
+      assert.equal(byRequestId.items.length, 1);
+      assert.equal(byRequestId.items[0]!.filename, glbFilename);
+      assert.equal(byRequestId.items[0]!.mediaType, "3d");
+      assert.equal(byRequestId.items[0]!.requestId, "req_3d_1");
+      assert.equal(byRequestId.items[0]!.thumb, null);
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("persistActionUrls validates every redirect hop and rejects SSRF redirects to private IPs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ima2-act-ssrf-"));
+  try {
+    const { manager } = fakeManager({
+      handler: ({ name }) => {
+        if (name === "generate_multishot_video") return { structuredContent: { taskId: "ssrf-task-1" } };
+        if (name === "get_task") {
+          return {
+            structuredContent: { url: "https://cdn.runwayml.com/out/redirect.mp4" },
+            content: [{ type: "text", text: "Task SUCCEEDED" }],
+          };
+        }
+        throw new Error(`unexpected ${name}`);
+      },
+    });
+    const seenRequests: Array<{ url: string; redirect?: RequestRedirect | undefined }> = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      seenRequests.push({ url, redirect: init?.redirect });
+      if (url === "https://cdn.runwayml.com/out/redirect.mp4") {
+        return new Response(null, { status: 302, headers: { location: "https://127.0.0.1/internal-secret.mp4" } });
+      }
+      throw new Error(`should never follow private redirect to ${url}`);
+    }) as typeof fetch;
+
+    const srv = await startTestApp({ root, manager, fetchImpl });
+    try {
+      const ev = waitForJobEvent("req_ssrf_1");
+      const res = await fetch(`${srv.base}/api/media/actions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          requestId: "req_ssrf_1",
+          action: "runway.multishot",
+          params: { storyPrompt: "test redirect ssrf" },
+        }),
+      });
+      assert.equal(res.status, 202);
+      const terminal = await ev;
+      assert.equal(terminal.event, "error");
+      assert.equal(terminal.data.code, "RUNWAY_MCP_OUTPUT_URL_BLOCKED");
+      assert.equal(seenRequests.length, 1);
+      assert.equal(seenRequests[0]!.url, "https://cdn.runwayml.com/out/redirect.mp4");
+      assert.equal(seenRequests[0]!.redirect, "manual");
+      assert.equal(seenRequests.some((r) => r.url.includes("127.0.0.1")), false);
     } finally {
       await srv.close();
     }

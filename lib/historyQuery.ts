@@ -6,7 +6,7 @@
 import { getDb } from "./db.js";
 import type { HistoryIndexRow } from "./historyIndex.js";
 
-const MEDIA_TYPES = ["image", "video", "audio"] as const;
+const MEDIA_TYPES = ["image", "video", "audio", "3d"] as const;
 type MediaType = (typeof MEDIA_TYPES)[number];
 
 export interface HistoryQuery {
@@ -45,7 +45,7 @@ function mediaTypesOf(value: unknown): readonly MediaType[] | null {
   if (!raw) return null;
   const asked = raw.split(",").map((part) => part.trim()).filter(Boolean);
   const unknown = asked.find((part) => !(MEDIA_TYPES as readonly string[]).includes(part));
-  if (unknown !== undefined) throw new HistoryQueryError("mediaType must be image, video or audio (comma separated); got " + unknown);
+  if (unknown !== undefined) throw new HistoryQueryError("mediaType must be image, video, audio or 3d (comma separated); got " + unknown);
   return asked as MediaType[];
 }
 
@@ -87,6 +87,8 @@ function searched(row: HistoryIndexRow, q: string): boolean {
 /** Every filter except the page cursor. skipModel leaves the model filter out, for the model counts. */
 function matches(row: HistoryIndexRow, query: HistoryQuery, scope: Scope, skipModel = false): boolean {
   if (!query.includeAudio && row.mediaType === "audio") return false;
+  const allow3d = Boolean(query.requestId) || query.includeAudio || (query.mediaTypes?.includes("3d") ?? false);
+  if (!allow3d && row.mediaType === "3d") return false;
   if (query.mediaTypes && !(query.mediaTypes as readonly string[]).includes(row.mediaType)) return false;
   if (Number.isFinite(query.sinceTs) && row.createdAt <= query.sinceTs) return false;
   if (Number.isFinite(query.untilTs) && row.createdAt > query.untilTs) return false;

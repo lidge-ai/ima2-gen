@@ -65,17 +65,28 @@ export function registerMediaActionRoutes(
 ): void {
   const ctx = requireRuntimeContext(ctxRaw);
 
-  app.get("/api/media/actions", (_req: Request, res: Response) => {
+  app.get("/api/media/actions", (req: Request, res: Response) => {
+    const providerParam = req.query.provider;
+    const provider = typeof providerParam === "string" ? providerParam.trim() : undefined;
+    if (Array.isArray(providerParam) || (provider !== undefined && provider.length > 0 && provider !== "runway" && provider !== "higgsfield")) {
+      res.status(400).json({
+        ok: false,
+        code: "MEDIA_ACTION_INVALID_PARAMS",
+        error: "provider must be runway or higgsfield",
+      });
+      return;
+    }
     if (ctx.webAccess) {
       res.json({ actions: [] });
       return;
     }
     const deps = buildActionDeps(ctx, overrides);
-    const actions = listMediaActionEntries({
+    const allActions = listMediaActionEntries({
       ...(deps.mcpConnectionManager ? { mcpConnectionManager: deps.mcpConnectionManager } : {}),
       ...(deps.snapshotDir ? { snapshotDir: deps.snapshotDir } : {}),
       ...(deps.packageRoot ? { packageRoot: deps.packageRoot } : {}),
     });
+    const actions = provider ? allActions.filter((entry) => entry.provider === provider) : allActions;
     res.json({ actions });
   });
 

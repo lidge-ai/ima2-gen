@@ -157,7 +157,15 @@ function mcpActionTools(): MediaToolDescriptor[] {
     tool("media_mcp_status", "MCP provider status", "Inspect connected MCP provider status (Runway, Higgsfield), including connection state and readiness.", object({ provider: mcpProvider }), { providers: { type: "array" }, status: mcpStatusValue }),
     tool("media_mcp_connect", "Connect MCP provider", "Connect or refresh an MCP provider session (Runway, Higgsfield). Returns status including authorizationUrl when browser OAuth sign-in is required.", object({ provider: mcpProvider, action: { type: "string", enum: ["connect", "refresh"] } }, ["provider"]), { status: mcpStatusValue, authorizationUrl: { type: ["string", "null"] } }, "connect"),
     tool("media_actions", "Media actions", "List provider-native media actions (Runway, Higgsfield) with their input roles, parameter schemas, and availability.", object({ provider: mcpProvider }), { actions: { type: "array" } }),
-    tool("media_action", "Run media action", `${billedDescription} Executes a provider-native action from media_actions (sync readOnly actions return data directly; async actions run on connected provider account credits).`, actionInput, { ...jobOutput, sync: { type: "boolean" }, action: string, data: {} }, "billed"),
+    tool("media_action", "Run media action", `${billedDescription} Executes a provider-native action from media_actions (sync readOnly actions return data directly; async actions run on connected provider account credits).`, actionInput, {
+      ...jobOutput,
+      sync: { type: "boolean" },
+      action: string,
+      data: {},
+      keyframeUrl: string,
+      keyframeTimestampSeconds: { type: "number" },
+      nextArguments: { type: "object" },
+    }, "billed"),
   ];
 }
 
