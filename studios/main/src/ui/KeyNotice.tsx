@@ -4,12 +4,15 @@ import { messages, useT } from "../i18n.ts";
 import { href } from "../router.ts";
 import { useStudioApi } from "../studio/context.tsx";
 import { Icon } from "./Icon.tsx";
+import { useMcpConnect } from "./useMcpConnect.ts";
 import { VendorLogo } from "./VendorLogo.tsx";
 
 const M = messages(
   {
     title: "Add a key to run this model",
     body: "ima2 calls the provider with your own key at its published price. Paste a key here; your prompt and settings stay as they are.",
+    mcpTitle: "Connect {provider} to run this model",
+    mcpBody: "Runs on your connected {provider} account credits. Your prompt and settings stay as they are.",
     via: "Key for",
     get: "Get a key from {provider}",
     newTab: "(new tab)",
@@ -22,10 +25,22 @@ const M = messages(
     failed: "The key was not saved: {reason}",
     required: "(required)",
     allKeys: "All API keys",
+    allAccounts: "Keys & accounts",
+    mcpConnect: "Connect {provider}",
+    mcpReconnect: "Reconnect {provider}",
+    mcpWaiting: "Waiting for browser sign-in...",
+    mcpRefresh: "Refresh",
+    mcpConnected: "Connected. You can generate now.",
+    mcpLocked: "Execution is currently unavailable for this account.",
+    mcpPopupBlocked: "Pop-up was blocked. Open the sign-in page, then click Refresh.",
+    mcpOpenSignIn: "Open sign-in page",
+    mcpTimedOut: "Sign-in did not finish in time. Click Refresh or try connecting again.",
   },
   {
     title: "이 모델을 실행하려면 키가 필요해요",
     body: "ima2는 내 키로 제공업체를 부르고, 제공업체가 공개한 가격을 그대로 써요. 여기에 키를 붙여 넣으면 프롬프트와 설정은 그대로 남아요.",
+    mcpTitle: "이 모델을 실행하려면 {provider} 연결이 필요해요",
+    mcpBody: "연결된 {provider} 계정의 크레딧으로 실행해요. 프롬프트와 설정은 그대로 남아요.",
     via: "키를 넣을 곳",
     get: "{provider}에서 키 발급",
     newTab: "(새 탭)",
@@ -38,6 +53,16 @@ const M = messages(
     failed: "키를 저장하지 못했어요: {reason}",
     required: "(필수)",
     allKeys: "전체 API 키",
+    allAccounts: "API 키 및 연결된 계정",
+    mcpConnect: "{provider} 연결",
+    mcpReconnect: "{provider} 다시 연결",
+    mcpWaiting: "브라우저 로그인을 기다리는 중...",
+    mcpRefresh: "새로고침",
+    mcpConnected: "연결했어요. 이제 생성할 수 있어요.",
+    mcpLocked: "이 계정은 현재 실행이 잠겨 있어요.",
+    mcpPopupBlocked: "팝업이 차단되었어요. 로그인 페이지를 연 뒤 새로고침을 눌러 주세요.",
+    mcpOpenSignIn: "로그인 페이지 열기",
+    mcpTimedOut: "로그인이 시간 내에 끝나지 않았어요. 새로고침하거나 다시 연결해 주세요.",
   },
 );
 
@@ -135,9 +160,75 @@ function KeyEntry({ provider }: { provider: CatalogProvider }) {
   );
 }
 
+function McpConnectEntry({ provider, mcpProvider }: { provider: CatalogProvider; mcpProvider: string }) {
+  const t = useT(M);
+  const groupId = useId();
+  const mcp = useMcpConnect(mcpProvider);
+  const state = mcp.liveState ?? provider.mcpState ?? "disconnected";
+  const connecting = mcp.busy === "connect" || mcp.polling || state === "connecting";
+  const isError = Boolean(mcp.error) || state === "error" || state === "offline";
+  const locked = provider.mcpExecutable === false;
+  const connectLabel = connecting
+    ? t("mcpWaiting")
+    : t(isError ? "mcpReconnect" : "mcpConnect", { provider: provider.label });
+
+  return (
+    <div className="key-entry" role="group" aria-labelledby={groupId}>
+      <span id={groupId} className="visually-hidden">
+        {provider.label}
+      </span>
+      {locked ? (
+        <p role="status" className="key-entry-warn">
+          {provider.mcpLockReason ?? t("mcpLocked")}
+        </p>
+      ) : (
+        <div className="key-entry-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={mcp.busy !== null}
+            aria-busy={connecting || undefined}
+            onClick={() => void mcp.connect()}
+          >
+            {connectLabel}
+          </button>
+          {connecting || mcp.popupBlockedUrl || mcp.timedOut || isError ? (
+            <button type="button" className="btn" disabled={mcp.busy !== null} onClick={() => void mcp.refresh()}>
+              {t("mcpRefresh")}
+            </button>
+          ) : null}
+        </div>
+      )}
+      {mcp.popupBlockedUrl ? (
+        <p role="alert" className="key-entry-warn">
+          {t("mcpPopupBlocked")}{" "}
+          <a className="muted-link" href={mcp.popupBlockedUrl} target="_blank" rel="noreferrer">
+            {t("mcpOpenSignIn")} <Icon name="external" size={12} /> <span className="visually-hidden">{t("newTab")}</span>
+          </a>
+        </p>
+      ) : null}
+      {mcp.timedOut ? (
+        <p role="status" className="key-entry-warn">
+          {t("mcpTimedOut")}
+        </p>
+      ) : null}
+      {mcp.error ? (
+        <p role="alert" className="key-entry-error">
+          {mcp.error}
+        </p>
+      ) : null}
+      {state === "connected" && !locked ? (
+        <p role="status" className="key-entry-ok">
+          {t("mcpConnected")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /**
- * Shown instead of running when no candidate route has a key. The key goes in right here,
- * so the person never leaves the screen and loses what they typed; nothing is sent without one.
+ * Shown instead of running when no candidate route has a key or connected account.
+ * Keys or account sign-in happen inline, so the person keeps their prompt and settings.
  */
 export function KeyNotice({ routes, providers }: Props) {
   const t = useT(M);
@@ -151,14 +242,17 @@ export function KeyNotice({ routes, providers }: Props) {
   const [chosen, setChosen] = useState(rows[0]?.provider.id);
   const current = rows.find((r) => r.provider.id === chosen) ?? rows[0];
   if (!current) return null;
+  const mcpId = current.route.route === "mcp" ? (current.route.mcpProvider ?? current.provider.mcpProvider) : undefined;
   return (
     <section className="notice key-notice" aria-labelledby={titleId}>
       <Icon name="key" />
       <div>
         <p className="notice-title" id={titleId}>
-          {t("title")}
+          {mcpId ? t("mcpTitle", { provider: current.provider.label }) : t("title")}
         </p>
-        <p className="notice-body">{t("body")}</p>
+        <p className="notice-body">
+          {mcpId ? t("mcpBody", { provider: current.provider.label }) : t("body")}
+        </p>
         {rows.length > 1 ? (
           <div className="chip-row" role="group" aria-label={t("via")}>
             {rows.map(({ route, provider }) => (
@@ -168,9 +262,13 @@ export function KeyNotice({ routes, providers }: Props) {
             ))}
           </div>
         ) : null}
-        <KeyEntry key={current.provider.id} provider={current.provider} />
-        <a className="muted-link" href={href("keys", { focus: current.provider.keyVocabulary })}>
-          {t("allKeys")}
+        {mcpId ? (
+          <McpConnectEntry key={current.provider.id} provider={current.provider} mcpProvider={mcpId} />
+        ) : (
+          <KeyEntry key={current.provider.id} provider={current.provider} />
+        )}
+        <a className="muted-link" href={href("keys", { focus: mcpId ?? current.provider.keyVocabulary })}>
+          {t(mcpId ? "allAccounts" : "allKeys")}
         </a>
       </div>
     </section>

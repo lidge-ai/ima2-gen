@@ -12,9 +12,31 @@ export interface WireLogo {
   source?: string;
 }
 
+export type WireRouteKind = "direct" | "aggregator" | "local" | "mcp";
+
+export type WireMcpState = "disconnected" | "connecting" | "auth_required" | "connected" | "offline" | "error";
+
+export interface WireMcpStatus {
+  provider: string;
+  state: WireMcpState;
+  authorizationUrl?: string;
+  detail?: string;
+  toolCount?: number;
+  connectedAt?: string;
+}
+
+export interface WireMcpProvider {
+  id: string;
+  endpoint: string;
+  enabled: boolean;
+  executable?: boolean;
+  lockReason?: string;
+  status: WireMcpStatus;
+}
+
 export interface WireRoute {
   adapter: string;
-  route: "direct" | "aggregator" | "local";
+  route: WireRouteKind;
   label: string;
   logo?: WireLogo | null;
   upstreamId: string;
@@ -25,6 +47,8 @@ export interface WireRoute {
   hasKey: boolean;
   /** The route needs no key (a local server); never asked for one. */
   keyless?: boolean;
+  /** MCP provider id when route === "mcp". */
+  mcpProvider?: string;
 }
 
 export interface WireModel {
@@ -50,7 +74,7 @@ export interface WireExtraField {
 export interface WireAdapter {
   id: string;
   label: string;
-  route: "direct" | "aggregator" | "local";
+  route: WireRouteKind;
   logo?: WireLogo | null;
   keyVocabulary: string;
   consoleUrl: string;
@@ -61,6 +85,10 @@ export interface WireAdapter {
   maskedKey?: string | null;
   extraFields: readonly WireExtraField[];
   modelCount: number;
+  mcpProvider?: string;
+  mcpState?: WireMcpState;
+  mcpExecutable?: boolean;
+  mcpLockReason?: string;
 }
 
 export interface WireCatalog {
@@ -223,7 +251,7 @@ export interface WireHistoryPage {
 export interface WireMediaEstimate {
   model: string;
   adapter: string;
-  route: "direct" | "aggregator" | "local";
+  route: WireRouteKind;
   usd: number | null;
   quote: { state: string; usd?: number; min?: number; max?: number; unit?: string; quantity?: number; price?: import("./types.ts").MediaPrice };
   local?: { expectedSec: number | null; basis: string; mayBill: boolean };

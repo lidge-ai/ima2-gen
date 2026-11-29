@@ -8,6 +8,7 @@ import { Icon } from "./Icon.tsx";
 const M = messages(
   {
     keys: "Check the key",
+    reconnect: "Reconnect {provider}",
     topUp: "Add credit at {provider}",
     newTab: "(new tab)",
     retry: "Try again",
@@ -15,6 +16,7 @@ const M = messages(
   },
   {
     keys: "키 확인하기",
+    reconnect: "{provider} 다시 연결",
     topUp: "{provider}에서 크레딧 충전",
     newTab: "(새 탭)",
     retry: "다시 시도",
@@ -55,12 +57,14 @@ export function JobRecovery({ job, error }: { job: Job; error: JobError }) {
   const provider = useStudio((s) => s.catalog?.providers.find((p) => p.id === job.provider));
   const kind = useStudio((s) => s.catalog?.models.find((m) => m.id === job.target)?.kind);
   const action = actionFor(error.category);
-  if (action === "keys")
+  if (action === "keys") {
+    const isMcp = provider?.route === "mcp";
     return (
-      <a className="btn" href={href("keys", { focus: provider?.keyVocabulary })}>
-        <Icon name="key" size={14} /> {t("keys")}
+      <a className="btn" href={href("keys", { focus: isMcp ? (provider.mcpProvider ?? provider.keyVocabulary) : provider?.keyVocabulary })}>
+        <Icon name="key" size={14} /> {isMcp ? t("reconnect", { provider: provider.label }) : t("keys")}
       </a>
     );
+  }
   if (action === "topUp" && provider?.consoleUrl)
     return (
       <a className="btn" href={provider.consoleUrl} target="_blank" rel="noreferrer">

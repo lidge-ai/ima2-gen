@@ -77,6 +77,7 @@ export const VENDOR_NAMES: Readonly<Record<string, string>> = {
   tripo: "Tripo",
   meshy: "Meshy",
   higgsfield: "Higgsfield",
+  runway: "Runway",
   byteplus: "BytePlus",
   fal: "fal",
   replicate: "Replicate",
@@ -105,6 +106,8 @@ export const VENDOR_ALIASES: Readonly<Record<string, string>> = {
   hunyuan: "tencent",
   "sand.ai": "sand-ai",
   "comfy-local": "comfy",
+  "runway-mcp": "runway",
+  "higgsfield-mcp": "higgsfield",
 };
 
 export function vendorId(idOrAlias: string): string {

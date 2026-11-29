@@ -98,6 +98,17 @@ export function getConnectedMcpProvider(id: string): McpProviderRecord | null {
   return providerCache.find((provider) => provider.id === id && provider.status.state === "connected") ?? null;
 }
 
+export async function getMcpProviderStatus(
+  id: string,
+  signal?: AbortSignal,
+): Promise<McpProviderStatus> {
+  const response = await jsonFetch<McpStatusResponse>(
+    `/api/mcp/providers/${encodeURIComponent(id)}/status`,
+    { signal },
+  );
+  return response.status;
+}
+
 export async function connectMcpProvider(id: string): Promise<McpProviderStatus> {
   const popup = window.open("about:blank", `ima2_mcp_${id}`);
   try {
@@ -107,7 +118,9 @@ export async function connectMcpProvider(id: string): Promise<McpProviderStatus>
     );
     const authorizationUrl = response.status.authorizationUrl;
     if (authorizationUrl) {
-      if (!popup) throw new Error("MCP_POPUP_BLOCKED");
+      if (!popup) {
+        throw Object.assign(new Error("MCP_POPUP_BLOCKED"), { authorizationUrl });
+      }
       popup.location.href = authorizationUrl;
     } else {
       popup?.close();

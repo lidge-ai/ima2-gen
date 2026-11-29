@@ -589,3 +589,37 @@ test("elements are made from an upload or from results, listed by kind, edited a
     assert.deepEqual((await client.elements.list()).map((e) => e.name), ["Mina Park"]);
   });
 });
+
+test("an MCP route connects via client.mcp, quotes account credits, and stays out of keys.list", async () => {
+  await withServer({ timeScale: 0.02 }, async ({ client }) => {
+    const initial = await client.catalog();
+    const model = initial.models.find((m) => m.id === "runway/gen-4.5");
+    assert.equal(model?.routes[0]?.route, "mcp");
+    assert.equal(model?.routes[0]?.mcpProvider, "runway");
+    assert.equal(model?.routes[0]?.keyConfigured, false);
+    assert.equal((await client.keys.list()).some((k) => k.keyVocabulary === "runway-mcp"), false);
+
+    const estimate = await client.media.estimate({ model: "runway/gen-4.5", task: "text-to-video", prompt: "waves", inputs: [] });
+    assert.equal(estimate.route, "mcp");
+    assert.equal(estimate.usd, null);
+    assert.deepEqual(estimate.quote, { state: "account" });
+
+    const providers = await client.mcp.providers();
+    assert.equal(providers.find((p) => p.id === "runway")?.status.state, "disconnected");
+
+    const connected = await client.mcp.connect("runway");
+    assert.equal(connected.state, "connected");
+    assert.equal((await client.mcp.status("runway")).state, "connected");
+
+    const afterConnect = await client.catalog();
+    assert.equal(afterConnect.models.find((m) => m.id === "runway/gen-4.5")?.routes[0]?.keyConfigured, true);
+
+    const refreshed = await client.mcp.refresh("runway");
+    assert.equal(refreshed.state, "connected");
+
+    const disconnected = await client.mcp.disconnect("runway");
+    assert.equal(disconnected.state, "disconnected");
+    const afterDisconnect = await client.catalog();
+    assert.equal(afterDisconnect.models.find((m) => m.id === "runway/gen-4.5")?.routes[0]?.keyConfigured, false);
+  });
+});

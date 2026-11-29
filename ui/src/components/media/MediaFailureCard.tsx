@@ -5,9 +5,9 @@ import { useAppStore } from "../../store/useAppStore";
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
-function reason(failure: MediaFailure, provider: string, t: Translate): string {
+function reason(failure: MediaFailure, provider: string, isMcp: boolean, t: Translate): string {
   const category = failure.category;
-  return category === "auth" ? t("mediaPicker.failure.auth", { provider }) : category === "quota" ? t("mediaPicker.failure.quota", { provider })
+  return category === "auth" ? t(isMcp ? "mediaPicker.failure.authMcp" : "mediaPicker.failure.auth", { provider }) : category === "quota" ? t("mediaPicker.failure.quota", { provider })
     : category === "rate-limit" ? t("mediaPicker.failure.rateLimit", { provider }) : category === "timeout" ? t("mediaPicker.failure.timeout", { provider })
     : category === "upstream" ? t("mediaPicker.failure.upstream", { provider }) : category === "moderation" ? t("mediaPicker.failure.moderation", { provider })
     : category === "invalid-request" ? t("mediaPicker.failure.invalid", { provider }) : category === "not-found" ? t("mediaPicker.failure.notFound", { provider })
@@ -26,6 +26,7 @@ export function MediaFailureCard() {
   const askKey = useAppStore((s) => s.promptMediaKey);
   if (!failure) return null;
   const adapter = getMediaCatalog().adapters.find((item) => item.id === failure.adapter);
+  const isMcp = adapter?.route === "mcp" || Boolean(adapter?.mcpProvider);
   const provider = adapter?.label ?? failure.adapter;
   const model = failure.selection?.label ?? failure.selection?.model ?? provider;
   const action = failureAction(failure.category, failure.retryable);
@@ -33,9 +34,13 @@ export function MediaFailureCard() {
   return (
     <section className="media-failure" role="alert">
       <h4 className="media-failure__title">{t("mediaPicker.failure.title", { model })}</h4>
-      <p>{reason(failure, provider, t)}</p>
+      <p>{reason(failure, provider, isMcp, t)}</p>
       <div className="media-failure__actions">
-        {action === "key" ? <button type="button" className="modal__btn" onClick={() => askKey(failure)}>{t("mediaPicker.failure.actionKey")}</button> : null}
+        {action === "key" ? (
+          <button type="button" className="modal__btn" onClick={() => askKey(failure)}>
+            {isMcp ? t("mediaPicker.failure.actionReconnect", { provider }) : t("mediaPicker.failure.actionKey")}
+          </button>
+        ) : null}
         {action === "billing" && adapter?.consoleUrl ? (
           <a className="modal__btn" href={adapter.consoleUrl} target="_blank" rel="noreferrer">{t("mediaPicker.failure.actionBilling", { provider })}<span className="sr-only"> {t("mediaPicker.key.newTab")}</span></a>
         ) : null}

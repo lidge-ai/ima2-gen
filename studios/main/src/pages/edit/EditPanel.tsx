@@ -2,7 +2,7 @@ import { useState } from "react";
 import { EDIT_TASKS, editRoutes, type Catalog, type EditForm, type EditTask } from "@ima2/studio-kit";
 import { messages, useT } from "../../i18n.ts";
 import { navigate } from "../../router.ts";
-import { routeName, routePrice } from "../../ui/format.ts";
+import { mcpRouteMeta, routeKindLabel, routeName, routePrice } from "../../ui/format.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyNotice } from "../../ui/KeyNotice.tsx";
 import { ModelPicker } from "../../ui/ModelPicker.tsx";
@@ -112,7 +112,11 @@ function RouteTile({ edit }: { edit: Edit }) {
   if (routes.length < 2) return null;
   const options = routes.map((route) => ({
     value: route.providerId, label: routeName(route),
-    meta: route.route === "local" ? t("local") : [t(route.route), routePrice(route), ...(route.keyConfigured ? [] : [t("noKey")])].join(" · "),
+    meta: route.route === "local"
+      ? routeKindLabel("local")
+      : route.route === "mcp"
+        ? mcpRouteMeta(route)
+        : [routeKindLabel(route.route), route.keyConfigured ? routePrice(route) : t("noKey")].join(" · "),
   }));
   return <SettingTile caption={t("route")} value={edit.state.provider} options={[{ value: "", label: t("automatic") }, ...options]} onChange={edit.pickRoute} />;
 }
@@ -146,7 +150,7 @@ function Settings({ form, edit }: { form: EditForm; edit: Edit }) {
 /** The estimate, or the reason there is none yet: an unpublished price is not the same as a length still to come. */
 function costText(edit: Edit, t: T): string {
   const { cost } = edit;
-  if (cost.kind === "local") return cost.text;
+  if (cost.kind === "local" || cost.kind === "account") return cost.text;
   if (!edit.priced || edit.priced.pricing.length === 0) return t("unpriced");
   if (edit.billed !== null) {
     if (cost.kind === "figure") return t("estimate", { cost: cost.text, seconds: edit.billed });

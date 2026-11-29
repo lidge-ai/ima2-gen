@@ -15,6 +15,8 @@ const M = messages(
     "failed": "Price unavailable",
     "free": "No charge",
     "freeTime": "No charge · about {time}",
+    "account": "Account credits",
+    "accountTitle": "Billed to your connected account credits. ima2 adds nothing on top.",
     "mayBill": "A paid node may charge",
     "mayBillTitle": "Runs on this computer, but this workflow has paid ComfyUI nodes. ima2 cannot price them.",
     "sec": "{n} s",
@@ -33,6 +35,8 @@ const M = messages(
     "failed": "가격을 불러오지 못했어요",
     "free": "요금 없음",
     "freeTime": "요금 없음 · 약 {time}",
+    "account": "계정 크레딧",
+    "accountTitle": "연결된 계정 크레딧에서 차감돼요. ima2는 따로 붙이는 돈이 없어요.",
     "mayBill": "유료 노드 요금 발생 가능",
     "mayBillTitle": "이 컴퓨터에서 실행하지만 워크플로에 유료 ComfyUI 노드가 있어요. ima2가 그 가격은 알 수 없어요.",
     "sec": "{n}초",
@@ -50,7 +54,7 @@ const M = messages(
 export interface CostText {
   text: string;
   title: string;
-  kind: "figure" | "local" | "usage" | "unpriced" | "unknown" | "pending" | "failed";
+  kind: "figure" | "local" | "account" | "usage" | "unpriced" | "unknown" | "pending" | "failed";
   usd: number | null;
 }
 
@@ -134,6 +138,8 @@ export function quoteText(state: QuoteState): CostText {
       return { text: tr(M, "usage", { unit: unitLabel(quote.unit) }), title: result.note ?? "", kind: "usage", usd: null };
     case "local":
       return localText(result);
+    case "account":
+      return { text: tr(M, "account"), title: result.note ?? tr(M, "accountTitle"), kind: "account", usd: null };
     case "unpriced":
       return { text: tr(M, "unpriced"), title: result.note ?? "", kind: "unpriced", usd: null };
     default:

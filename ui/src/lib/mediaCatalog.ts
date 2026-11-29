@@ -57,10 +57,14 @@ export interface MediaParams {
   taskFields?: Readonly<Record<string, MediaTaskFields>>;
 }
 
+export type MediaRouteKind = "direct" | "aggregator" | "local" | "mcp";
+
+export type MediaMcpState = "disconnected" | "connecting" | "auth_required" | "connected" | "offline" | "error";
+
 export interface MediaRoute {
   adapter: string;
-  /** "local" runs on the user's own machine: no provider price and no key. */
-  route: "direct" | "aggregator" | "local";
+  /** "local" runs on the user's own machine; "mcp" runs on a connected MCP account. */
+  route: MediaRouteKind;
   label: string;
   logo: MediaLogo | null;
   upstreamId: string;
@@ -72,6 +76,7 @@ export interface MediaRoute {
   docsUrl: string;
   hasKey: boolean;
   keyless?: boolean;
+  mcpProvider?: string;
 }
 
 export interface MediaModel {
@@ -91,7 +96,7 @@ export interface MediaModel {
 export interface MediaAdapter {
   id: string;
   label: string;
-  route: "direct" | "aggregator" | "local";
+  route: MediaRouteKind;
   logo: MediaLogo | null;
   keyVocabulary: string;
   consoleUrl: string;
@@ -101,6 +106,10 @@ export interface MediaAdapter {
   keySource?: string;
   maskedKey?: string | null;
   extraFields: { name: string; secret: boolean; required: boolean; configured?: boolean; source?: string; value?: string | null }[];
+  mcpProvider?: string;
+  mcpState?: MediaMcpState;
+  mcpExecutable?: boolean;
+  mcpLockReason?: string;
 }
 
 const RETIRING: readonly string[] = ["deprecated", "legacy", "retiring"];

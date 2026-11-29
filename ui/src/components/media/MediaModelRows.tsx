@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { useI18n } from "../../i18n";
 import { makerName, type MediaModel } from "../../lib/mediaCatalog";
-import { modelFacts, type ModelFacts, type Suggestion } from "../../lib/mediaModelList";
+import { isMcpOnlyModel, modelFacts, type ModelFacts, type Suggestion } from "../../lib/mediaModelList";
 import type { ClassicTask } from "../../lib/mediaTasks";
 import { CheckIcon } from "../controls";
 import { MediaLogo } from "./MediaLogo";
@@ -21,8 +21,14 @@ interface RowProps {
 export function MediaModelRow({ model, task, selected, onPick, reason, facts: given }: RowProps) {
   const { t } = useI18n();
   const facts = given ?? modelFacts(model, task);
+  const mcpOnly = isMcpOnlyModel(model, task);
   const resolution = resolutionText(facts);
   const duration = durationText(facts, t);
+  const priceLabel = facts.local && !facts.price
+    ? t("mediaPicker.localFree")
+    : mcpOnly && !facts.price
+      ? t("mediaPicker.accountCredits")
+      : fromPrice(facts.price, t);
   return (
     <li>
       <button type="button" className="media-row" aria-current={selected ? "true" : undefined} data-model={model.id} onClick={() => onPick(model)}>
@@ -30,6 +36,7 @@ export function MediaModelRow({ model, task, selected, onPick, reason, facts: gi
         <span className="media-row__main">
           <span className="media-row__name">
             {model.label}
+            {mcpOnly ? <span className="media-row__tag">{t("mediaPicker.mcp")}</span> : null}
             {facts.audio ? <span className="media-row__tag">{t("mediaPicker.audioTag")}</span> : null}
             {facts.voice ? <span className="media-row__tag">{t("mediaPicker.voiceTag")}</span> : null}
             {model.retiring ? <span className="media-row__tag">{t("mediaPicker.retiring")}</span> : null}
@@ -37,8 +44,8 @@ export function MediaModelRow({ model, task, selected, onPick, reason, facts: gi
           <span className="media-row__sub">{reason ?? makerName(model)}</span>
         </span>
         <span className="media-row__facts">
-          {/* A local route has no price to be "unpublished": the row says there is no charge, as the settings do. */}
-          <span className="media-row__price">{facts.local && !facts.price ? t("mediaPicker.localFree") : fromPrice(facts.price, t)}</span>
+          {/* Local and MCP routes have no published price to be "missing": show their billing basis instead. */}
+          <span className="media-row__price">{priceLabel}</span>
           <span className="media-row__spec">{[resolution, duration].filter(Boolean).join(" · ")}</span>
         </span>
         <span className="media-row__check" aria-hidden="true">{selected ? <CheckIcon /> : null}</span>
