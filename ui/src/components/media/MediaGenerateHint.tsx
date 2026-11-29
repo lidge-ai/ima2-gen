@@ -17,7 +17,11 @@ export function MediaGenerateHint({ id, readiness }: { id: string; readiness: Me
   const failed = useAppStore((s) => s.mediaFailure?.selection?.model === selection.model);
   let text: string;
   if (blocker?.code === "key") {
-    text = t(blocker.route.route === "mcp" ? "mediaPicker.blockMcp" : "mediaPicker.blockKey", { provider: blocker.route.label });
+    text = blocker.route.route === "mcp"
+      ? t("mediaPicker.blockMcp", { provider: blocker.route.label })
+      : blocker.route.route === "session"
+        ? t("mediaPicker.blockSession", { provider: blocker.route.label })
+        : t("mediaPicker.blockKey", { provider: blocker.route.label });
   } else if (blocker?.code === "input") text = t(`mediaPicker.problem.${blocker.problem.code}`, { min: blocker.problem.min, max: blocker.problem.max, have: blocker.problem.have });
   else if (blocker?.code === "form") text = formProblemText(blocker.problem, t);
   else if (failed) text = t("mediaPicker.failure.hint", { model: name });

@@ -27,16 +27,21 @@ const M = messages(
     direct: "Direct",
     local: "This computer",
     mcp: "MCP",
+    session: "Account",
     localFree: "No provider charge",
     accountCredits: "Account credits",
     accountSource: "Billed to your connected account credits. ima2 adds nothing on top.",
+    sessionSource: "Uses your signed-in account subscription or credits. ima2 adds nothing on top.",
     connected: "Connected",
     connect: "Connect",
+    signedIn: "Signed in",
+    signIn: "Sign in",
     noKeyNeeded: "No key needed",
     ways: "Ways to run {model}",
     use: "Use this model",
     openAdd: "Add a key to use it",
     openConnect: "Connect to use",
+    openSignIn: "Sign in to use",
     search: "Search models",
     byMaker: "Filter by maker",
     countAll: "{n} models",
@@ -62,16 +67,21 @@ const M = messages(
     direct: "직결",
     local: "이 컴퓨터",
     mcp: "MCP",
+    session: "계정",
     localFree: "요금 없음",
     accountCredits: "계정 크레딧",
     accountSource: "연결된 계정 크레딧에서 차감돼요. ima2는 따로 붙이는 돈이 없어요.",
+    sessionSource: "로그인한 계정의 구독 또는 크레딧으로 실행해요. ima2는 따로 붙이는 돈이 없어요.",
     connected: "연결됨",
     connect: "연결 필요",
+    signedIn: "로그인됨",
+    signIn: "로그인 필요",
     noKeyNeeded: "키 필요 없음",
     ways: "{model} 실행 경로",
     use: "이 모델 쓰기",
     openAdd: "키 넣고 쓰기",
     openConnect: "연결하고 쓰기",
+    openSignIn: "로그인하고 쓰기",
     search: "모델 검색",
     byMaker: "제작사로 거르기",
     countAll: "모델 {n}개",
@@ -101,15 +111,18 @@ function RouteLine({ route }: { route: CatalogRoute }) {
   const t = useT(M);
   const priced = route.pricing.length > 0;
   const isMcp = route.route === "mcp";
+  const isSession = route.route === "session";
   const isLocal = route.route === "local";
-  const tag = route.route === "direct" ? t("direct") : isLocal ? t("local") : isMcp ? t("mcp") : null;
-  const priceText = isLocal ? t("localFree") : isMcp ? t("accountCredits") : priced ? routePrice(route) : t("notPublished");
-  const priceTitle = isLocal ? undefined : isMcp ? t("accountSource") : priceSource(route);
+  const tag = route.route === "direct" ? t("direct") : isLocal ? t("local") : isMcp ? t("mcp") : isSession ? t("session") : null;
+  const priceText = isLocal ? t("localFree") : isMcp || isSession ? t("accountCredits") : priced ? routePrice(route) : t("notPublished");
+  const priceTitle = isLocal ? undefined : isMcp ? t("accountSource") : isSession ? t("sessionSource") : priceSource(route);
   const stateText = route.keyless
     ? t("noKeyNeeded")
     : isMcp
       ? t(route.keyConfigured ? "connected" : "connect")
-      : t(route.keyConfigured ? "keySaved" : "noKey");
+      : isSession
+        ? t(route.keyConfigured ? "signedIn" : "signIn")
+        : t(route.keyConfigured ? "keySaved" : "noKey");
   return (
     <li className="route-line">
       <VendorLogo id={route.providerId} size={18} />
@@ -117,7 +130,7 @@ function RouteLine({ route }: { route: CatalogRoute }) {
         <span className="route-line-label" title={routeName(route)}>{routeName(route)}</span>
         {tag ? <span className="tag">{tag}</span> : null}
       </span>
-      <span className={"route-line-price" + (priced || isLocal || isMcp ? "" : " is-none")} title={priceTitle}>
+      <span className={"route-line-price" + (priced || isLocal || isMcp || isSession ? "" : " is-none")} title={priceTitle}>
         {priceText}
       </span>
       <span className={"key-state " + (route.keyConfigured ? "is-on" : "is-off")}>
@@ -160,7 +173,13 @@ function ModelCard({ model }: { model: CatalogModel }) {
       </ul>
       <div className="model-card-foot">
         <a className="btn" href={href(model.kind === "audio" ? "audio" : target, { model: model.id, ...(talking ? { mode: "speak" } : editOnly ? { mode: "edit" } : {}) })}>
-          {modelHasKey(model) ? t("use") : model.routes.every((r) => r.route === "mcp") ? t("openConnect") : t("openAdd")}
+          {modelHasKey(model)
+            ? t("use")
+            : model.routes.every((r) => r.route === "mcp")
+              ? t("openConnect")
+              : model.routes.every((r) => r.route === "session")
+                ? t("openSignIn")
+                : t("openAdd")}
           <Icon name="arrowRight" size={14} />
         </a>
       </div>

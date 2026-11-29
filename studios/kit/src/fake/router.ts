@@ -126,10 +126,12 @@ async function estimate(req: IncomingMessage, res: ServerResponse, keys: Keys): 
     });
     return;
   }
-  if (selected.route === "mcp") {
+  if (selected.route === "mcp" || selected.route === "session") {
     send(res, 200, {
-      model: model.id, adapter: selected.providerId, route: "mcp", usd: null, quote: { state: "account" },
-      note: "Billed to your connected account credits. ima2 adds nothing on top.",
+      model: model.id, adapter: selected.providerId, route: selected.route, usd: null, quote: { state: "account" },
+      note: selected.route === "session"
+        ? "Uses your signed-in account subscription or credits."
+        : "Billed to your connected account credits. ima2 adds nothing on top.",
     });
     return;
   }

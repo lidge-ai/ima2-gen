@@ -110,13 +110,13 @@ function specChips(model: CatalogModel): string[] {
 
 /** A registered ComfyUI workflow: it runs on this computer, with no key and no provider price. */
 const isLocal = (model: CatalogModel) => model.routes.length > 0 && model.routes.every((route) => route.route === "local");
-const isMcpOnly = (model: CatalogModel) => model.routes.length > 0 && model.routes.every((route) => route.route === "mcp");
+const isAccountOnly = (model: CatalogModel) => model.routes.length > 0 && model.routes.every((route) => route.route === "mcp" || route.route === "session");
 
 function ModelRow({ model, selected, onPick }: { model: CatalogModel; selected: boolean; onPick: () => void }) {
   const t = useT(M);
   const price = isLocal(model)
     ? t("localPrice")
-    : isMcpOnly(model)
+    : isAccountOnly(model)
       ? t("accountPrice")
       : (fromPrice(model.routes) ?? t("nonePrice"));
   return (

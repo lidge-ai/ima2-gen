@@ -46,6 +46,7 @@ function autoReason(model: MediaModel, task: string, resolved: ResolvedRoute, t:
   if (resolved.state === "needs-key") return t("mediaPicker.routeAutoNone");
   if (resolved.route.route === "local") return t("mediaPicker.routeAutoNowLocal", { route });
   if (resolved.route.route === "mcp") return t("mediaPicker.routeAutoNowMcp", { route });
+  if (resolved.route.route === "session") return t("mediaPicker.routeAutoNowSession", { route });
   if (resolved.route.route === "direct") return t("mediaPicker.routeAutoNowDirect", { route });
   const direct = candidateRoutes(model, task).find((candidate) => candidate.route === "direct");
   return direct ? t("mediaPicker.routeAutoNowNoDirectKey", { route, direct: direct.label }) : t("mediaPicker.routeAutoNowCheapest", { route });
@@ -57,17 +58,28 @@ function RouteFacts({ route, kind }: { route: MediaRoute; kind: MediaModel["kind
     ? t("mediaPicker.keyNotNeeded")
     : route.route === "mcp"
       ? (route.hasKey ? t("mediaPicker.mcpConnected") : t("mediaPicker.mcpConnectNeeded"))
-      : (route.hasKey ? t("mediaPicker.keyReady") : t("mediaPicker.routeKeyNeeded"));
+      : route.route === "session"
+        ? (route.hasKey ? t("mediaPicker.sessionSignedIn") : t("mediaPicker.sessionSignInNeeded"))
+        : (route.hasKey ? t("mediaPicker.keyReady") : t("mediaPicker.routeKeyNeeded"));
   const priceText = route.route === "local"
     ? t("mediaPicker.localFree")
-    : route.route === "mcp"
+    : route.route === "mcp" || route.route === "session"
       ? t("mediaPicker.accountCredits")
       : fromPrice(lowestPrice(route, kind), t);
+  const routeKindText = route.route === "direct"
+    ? t("mediaPicker.direct")
+    : route.route === "aggregator"
+      ? t("mediaPicker.aggregator")
+      : route.route === "mcp"
+        ? t("mediaPicker.mcp")
+        : route.route === "session"
+          ? t("mediaPicker.session")
+          : t("mediaPicker.local");
   return (
     <span className="media-route__main">
       <span className="media-route__name">{route.label}
         <span className={"media-route__key" + (route.hasKey ? " media-route__key--ready" : "")}>{statusText}</span></span>
-      <small>{t(`mediaPicker.${route.route}`)} · {priceText}</small>
+      <small>{routeKindText} · {priceText}</small>
     </span>
   );
 }
@@ -212,7 +224,7 @@ function PriceList({ route }: { route: MediaRoute }) {
       {route.pricing.map((price, index) => (
         <div className="media-price" key={index}>{unitPrice(price, t)}{price.variant ? ` · ${price.variant}` : ""} · <a href={price.source} target="_blank" rel="noreferrer">{t("mediaPicker.checked", { date: price.checkedAt })}</a></div>
       ))}
-      {route.pricing.length === 0 ? <div className="media-price">{t(route.route === "local" ? "mediaPicker.localFree" : route.route === "mcp" ? "mediaPicker.accountCredits" : "mediaPicker.noPrice")}</div> : null}
+      {route.pricing.length === 0 ? <div className="media-price">{t(route.route === "local" ? "mediaPicker.localFree" : route.route === "mcp" || route.route === "session" ? "mediaPicker.accountCredits" : "mediaPicker.noPrice")}</div> : null}
       {route.docsUrl ? <a className="media-link" href={route.docsUrl} target="_blank" rel="noreferrer">{t("mediaPicker.documentation")}</a> : null}
     </details>
   );

@@ -90,12 +90,14 @@ const ROUTE_KINDS = messages<RouteKind>(
     aggregator: "aggregator",
     local: "this computer, no provider charge",
     mcp: "MCP",
+    session: "Account",
   },
   {
     direct: "직접 연결",
     aggregator: "중개 서비스",
     local: "이 컴퓨터에서 실행, 요금 없음",
     mcp: "MCP",
+    session: "계정 연결",
   },
 );
 
@@ -103,10 +105,14 @@ const ROUTE_META = messages(
   {
     mcpConnected: "MCP · Account credits",
     mcpDisconnected: "MCP · Not connected",
+    sessionConnected: "Account · Signed in",
+    sessionDisconnected: "Account · Sign in required",
   },
   {
     mcpConnected: "MCP · 계정 크레딧",
     mcpDisconnected: "MCP · 연결 필요",
+    sessionConnected: "계정 · 로그인됨",
+    sessionDisconnected: "계정 · 로그인 필요",
   },
 );
 
@@ -116,6 +122,10 @@ export function routeKindLabel(route: RouteKind, lang: Locale = getLocale()): st
 
 export function mcpRouteMeta(route: Pick<CatalogRoute, "keyConfigured">): string {
   return tr(ROUTE_META, route.keyConfigured ? "mcpConnected" : "mcpDisconnected");
+}
+
+export function sessionRouteMeta(route: Pick<CatalogRoute, "keyConfigured">): string {
+  return tr(ROUTE_META, route.keyConfigured ? "sessionConnected" : "sessionDisconnected");
 }
 
 export function taskLabel(task: MediaTask): string {
@@ -137,7 +147,7 @@ export function fromPrice(routes: readonly CatalogRoute[]): string | null {
 }
 
 export function routePrice(route: CatalogRoute): string {
-  if (route.route === "mcp" && route.pricing.length === 0) return tr(M, "account");
+  if ((route.route === "mcp" || route.route === "session") && route.pricing.length === 0) return tr(M, "account");
   if (route.pricing.length === 0) return tr(M, "none");
   const cheapest = route.pricing.reduce((min, price) => (price.usd < min.usd ? price : min));
   return route.pricing.length > 1 ? tr(M, "from", { price: perUnit(cheapest) }) : perUnit(cheapest);

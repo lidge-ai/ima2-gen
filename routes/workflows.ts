@@ -80,7 +80,7 @@ export function registerWorkflowRoutes(app: Express, ctxRaw: RouteRuntimeContext
   };
 
   app.get("/api/workflows", async (_req: Request, res: Response) => {
-    const gateway = await createWorkflowGateway(deps());
+    const gateway = await createWorkflowGateway(deps(), { planText, sessionRoutes });
     res.json({ workflows: workflows.map((w) => describeWorkflow(w, gateway)) });
   });
 

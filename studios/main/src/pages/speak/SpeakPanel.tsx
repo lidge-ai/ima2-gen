@@ -3,7 +3,7 @@ import { messages, useT } from "../../i18n.ts";
 import { navigate } from "../../router.ts";
 import { KeyNotice } from "../../ui/KeyNotice.tsx";
 import { ModelPicker } from "../../ui/ModelPicker.tsx";
-import { mcpRouteMeta, routeKindLabel, routeName, routePrice } from "../../ui/format.ts";
+import { mcpRouteMeta, routeKindLabel, routeName, routePrice, sessionRouteMeta } from "../../ui/format.ts";
 import { SettingTile } from "../../ui/SettingTile.tsx";
 import { UploadSlot } from "../../ui/UploadSlot.tsx";
 import { VideoModeTabs } from "../create/VideoModeTabs.tsx";
@@ -132,7 +132,9 @@ function RouteTile({ speak }: { speak: Speak }) {
       ? routeKindLabel("local")
       : route.route === "mcp"
         ? mcpRouteMeta(route)
-        : [routeKindLabel(route.route), route.keyConfigured ? price(route) : t("noKey")].join(" · "),
+        : route.route === "session"
+          ? sessionRouteMeta(route)
+          : [routeKindLabel(route.route), route.keyConfigured ? price(route) : t("noKey")].join(" · "),
   }));
   return <SettingTile caption={t("route")} value={state.provider} options={[{ value: "", label: t("automatic") }, ...options]} onChange={speak.pickRoute} />;
 }

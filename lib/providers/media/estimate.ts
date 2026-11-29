@@ -8,7 +8,7 @@ import type { MediaJobBody } from "./validate.js";
 export interface MediaEstimate {
   model: string;
   adapter: string;
-  route: "direct" | "aggregator" | "local" | "mcp";
+  route: "direct" | "aggregator" | "local" | "mcp" | "session";
   hasKey: boolean;
   unit: "image" | "second" | "request";
   /** One image and the route's default clip length are assumed when the request names neither. */
@@ -65,18 +65,20 @@ export function estimateMediaJob(registry: MediaRegistry, keys: MediaKeySnapshot
       usd: local.mayBill ? null : 0, prices: [], quote: { state: "local" }, local,
       note: local.mayBill ? "runs locally, but this workflow may be charged by a paid node; ima2 cannot price it" : "runs locally; no provider charge" };
   }
-  if (adapter.route === "mcp") {
+  if (adapter.route === "mcp" || adapter.route === "session") {
     return {
       model: spec.id,
       adapter: adapter.id,
-      route: "mcp",
+      route: adapter.route,
       hasKey: keys.hasKey(adapter),
       unit: "request",
       quantity: 1,
       usd: null,
       prices: [],
       quote: { state: "account" },
-      note: "Billed to your connected account credits",
+      note: adapter.route === "session"
+        ? "Uses your signed-in account subscription or credits"
+        : "Billed to your connected account credits",
     };
   }
   const unit = quoteUnit(spec.kind, spec.pricing);

@@ -1,7 +1,7 @@
 import { useId, useState, type KeyboardEvent } from "react";
 import { useI18n } from "../../i18n";
 import type { MediaAdapter } from "../../lib/mediaCatalog";
-import { loadMediaCatalog } from "../../lib/mediaCatalogStore";
+import { getMediaCatalog, loadMediaCatalog } from "../../lib/mediaCatalogStore";
 import { extraFieldLabelKey, keyDraftProblem, keyEntrySupported, keySaveProblem, saveMediaKey, type KeySaveProblem } from "../../lib/mediaKeyEntry";
 import { useAppStore } from "../../store/useAppStore";
 import { MediaMcpEntry } from "./MediaMcpEntry";
@@ -15,7 +15,53 @@ export function MediaKeyEntry({ adapter, replacing = false, onDone }: { adapter:
   if (adapter.route === "mcp" || adapter.mcpProvider) {
     return <MediaMcpEntry adapter={adapter} replacing={replacing} onDone={onDone} />;
   }
+  if (adapter.route === "session" || adapter.sessionProvider) {
+    return <SessionSignInEntry adapter={adapter} replacing={replacing} onDone={onDone} />;
+  }
   return <ApiKeyEntry adapter={adapter} replacing={replacing} onDone={onDone} />;
+}
+
+function SessionSignInEntry({ adapter, replacing = false, onDone }: { adapter: MediaAdapter; replacing?: boolean; onDone?: () => void }) {
+  const { t } = useI18n();
+  const id = useId();
+  const showToast = useAppStore((s) => s.showToast);
+  const [busy, setBusy] = useState(false);
+  const provider = adapter.label;
+  const cmd = adapter.sessionLoginCommand ?? "ima2 login";
+  const reauth = adapter.sessionState === "reauth_required";
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      await loadMediaCatalog(true);
+      const updated = getMediaCatalog().adapters.find((item) => item.id === adapter.id);
+      if (updated?.hasKey) {
+        showToast(t("mediaPicker.sessionEntry.ready", { provider }));
+        onDone?.();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="media-key" aria-labelledby={id + "-title"}>
+      <h4 className="media-key__title" id={id + "-title"}>
+        {replacing ? t("mediaPicker.sessionEntry.replaceTitle", { provider }) : t("mediaPicker.sessionEntry.title", { provider })}
+      </h4>
+      <p>{t("mediaPicker.sessionEntry.body", { provider })}</p>
+      <p>{reauth ? t("mediaPicker.sessionEntry.reauth", { provider }) : t("mediaPicker.sessionEntry.hint")}</p>
+      <div className="media-key__actions">
+        <code>{cmd}</code>
+        <button type="button" className="modal__btn" disabled={busy} onClick={() => void refresh()}>
+          {t("mediaPicker.sessionEntry.refresh")}
+        </button>
+        {replacing && onDone ? (
+          <button type="button" className="modal__btn modal__btn--secondary" disabled={busy} onClick={onDone}>
+            {t("common.cancel")}
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
 }
 
 function ApiKeyEntry({ adapter, replacing = false, onDone }: { adapter: MediaAdapter; replacing?: boolean; onDone?: () => void }) {

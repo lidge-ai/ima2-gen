@@ -63,9 +63,10 @@ async function call(ctx: MediaAdapterContext, url: string, body?: unknown): Prom
 
 export function makeFakeAdapter(options: {
   id?: string;
-  route?: "direct" | "aggregator" | "local" | "mcp";
+  route?: "direct" | "aggregator" | "local" | "mcp" | "session";
   vocabulary?: string;
   mcpProvider?: string;
+  sessionProvider?: "openai-oauth" | "xai-oauth";
   models?: MediaModelSpec[];
   script?: FakeScript;
   inputTransport?: "url" | "inline" | "upload";
@@ -87,12 +88,13 @@ export function makeFakeAdapter(options: {
     errorPrefix: prefix,
     credential: {
       keyVocabulary: options.vocabulary ?? id,
-      envVars: options.mcpProvider ? [] : [`${prefix}_API_KEY`],
+      envVars: options.mcpProvider || options.sessionProvider ? [] : [`${prefix}_API_KEY`],
       configKey: `${id.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())}ApiKey`,
       consoleUrl: "https://example.com/keys",
       ...(options.extraFields ? { extraFields: options.extraFields } : {}),
       ...(options.keyless ? { keyless: true as const } : {}),
       ...(options.mcpProvider ? { mcpProvider: options.mcpProvider } : {}),
+      ...(options.sessionProvider ? { sessionProvider: options.sessionProvider } : {}),
     },
     inputTransport: options.inputTransport ?? "inline",
     script,

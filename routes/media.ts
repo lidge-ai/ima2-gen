@@ -9,6 +9,7 @@ import { MediaJobError, mediaErrorBody } from "../lib/providers/media/errors.js"
 import { storeMediaInput } from "../lib/providers/media/inputs.js";
 import { billedInputSeconds, withBilledLength } from "../lib/providers/media/inputLength.js";
 import { getMediaRegistry } from "../lib/providers/media/registry.js";
+import { createMediaSessionRuntime } from "../lib/providers/media/sessionRoutes.js";
 import { VENDOR_ASSET_DIR, VENDOR_ASSET_PREFIX, loadVendorLogos } from "../lib/providers/media/vendorAssets.js";
 import { launchMediaJob, prepareMediaJob, type MediaRunnerDeps } from "../lib/providers/media/runner.js";
 import { parseMediaJobBody } from "../lib/providers/media/validate.js";
@@ -31,11 +32,12 @@ export function mediaRunnerDeps(ctx: RuntimeContext, overrides: Partial<MediaRun
     configFile: ctx.config.storage.configFile,
     inputsDir: join(ctx.config.storage.configDir, "media-inputs"),
     ...(!ctx.webAccess && ctx.mcpConnectionManager ? { mcpConnectionManager: ctx.mcpConnectionManager } : {}),
+    ...(!ctx.webAccess ? { sessionRuntime: createMediaSessionRuntime(ctx, overrides.fetch) } : {}),
     ...overrides,
   };
-  // The web instance (lib/webAccess) serves remote people: neither local hardware nor the host's MCP sessions are theirs to use.
+  // The web instance (lib/webAccess) serves remote people: neither local hardware nor the host's MCP/OAuth sessions are theirs to use.
   if (ctx.webAccess) {
-    const { mcpConnectionManager: _ignored, ...rest } = deps;
+    const { mcpConnectionManager: _ignoredMcp, sessionRuntime: _ignoredSession, ...rest } = deps;
     return { ...rest, registry: deps.registry.withoutHostSessions() };
   }
   return deps;
@@ -74,7 +76,7 @@ export function registerMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext, o
   app.get("/api/media/catalog", async (req: Request, res: Response) => {
     const d = deps();
     const kind = KINDS.find((k) => k === req.query.kind);
-    const keys = await MediaKeySnapshot.load(d.configFile, d.env ?? process.env, d.mcpConnectionManager);
+    const keys = await MediaKeySnapshot.load(d.configFile, d.env ?? process.env, d.mcpConnectionManager, d.sessionRuntime?.snapshot());
     res.json(buildMediaCatalog(d.registry, keys, kind, await loadVendorLogos(ctx.rootDir)));
   });
 
