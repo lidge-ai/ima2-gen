@@ -81,7 +81,7 @@ routes/
 |---|---:|---|
 | `server.ts` | 642 | Express bootstrap, middleware wiring, OAuth startup, runtime advertisement, port fallback, post-listen MCP restore, coordinated shutdown, route registration, static serving |
 | `config.ts` | 584 | Centralized runtime config (env > `~/.ima2/config.json` > defaults), prompt import/index caps, web-search/reasoning-effort defaults, API-provider defaults, and backward-compatible flat re-exports |
-| `routes/index.ts` | 109 | Route registration hub: health, capabilities, events, storage, metadata, history, imageImport, sessions, edit, nodes, multimode, generate, agent, prompt builder, generationRequestLog, annotations, canvasVersions, comfy, prompts, prompt import, keys, auth, quota, grok, agy, video, videoExtended, mcpMultishot, studios, showcase, media tools (tool descriptors, estimate, workflow schema), and (when `features.cardNews`) cardNews |
+| `routes/index.ts` | 111 | Route registration hub: health, capabilities, events, storage, metadata, history, imageImport, sessions, edit, nodes, multimode, generate, agent, prompt builder, generationRequestLog, annotations, canvasVersions, comfy, prompts, prompt import, keys, auth, quota, grok, agy, video, videoExtended, mcpMultishot, studios, showcase, media tools (tool descriptors, estimate, workflow schema), and (when `features.cardNews`) cardNews |
 | `routes/mcpMultishot.ts` | 120 | Multishot (multi-scene) video generation route via Runway MCP |
 | `routes/showcase.ts` | 141 | `GET /api/showcase` lists finished example clips from `showcase.json` in `IMA2_SHOWCASE_DIR` (default `<config dir>/showcase`); `GET /api/showcase/media/:file` serves its files with Range support |
 | `routes/capabilities.ts` | 47 | `GET /api/capabilities` — agent-facing runtime defaults; `GET/PATCH /api/config/grok-planner` — Grok planner model query/update |
@@ -118,17 +118,17 @@ routes/
 | `ui/src/lib/sseStreamError.ts` | 77 | Shared `parseSseErrorPayload` — normalizes flat/nested SSE error shapes |
 | `bin/ima2.ts` | 499 | CLI setup, serve, status, doctor, open, reset, command dispatch (`serve --dev` enables verbose diagnostics) |
 | `bin/commands/mcp.ts` | 58 | MCP stdio server and tool listing CLI |
-| `bin/lib/mediaApi.ts` | 214 | Media API client, job submission and output retrieval |
-| `bin/lib/mediaErrors.ts` | 52 | Media error conversion, redaction and MCP hints |
+| `bin/lib/mediaApi.ts` | 263 | Media API client, job submission and output retrieval |
+| `bin/lib/mediaErrors.ts` | 100 | Media error conversion, redaction and MCP hints |
 | `bin/lib/mediaWait.ts` | 32 | Media event stream and job waiting |
 | `bin/lib/mcpServer.ts` | 132 | MCP server registration and dispatch |
-| `bin/lib/mcpMediaHandlers.ts` | 87 | Media MCP tool handlers and response projection |
+| `bin/lib/mcpMediaHandlers.ts` | 124 | Media MCP tool handlers and response projection |
 | `bin/lib/mcpWorkflowHandlers.ts` | 25 | Workflow MCP tool handlers |
-| `lib/providers/media/toolSchema.ts` | 181 | Media and workflow tool descriptors and schemas |
-| `lib/providers/media/estimate.ts` | 101 | Published media price estimates |
+| `lib/providers/media/toolSchema.ts` | 208 | Media and workflow tool descriptors and schemas |
+| `lib/providers/media/estimate.ts` | 103 | Published media price estimates |
 | `routes/mediaTools.ts` | 51 | Media descriptors, estimates and workflow schema routes |
-| `bin/lib/media/catalogCmd.ts` | 22 | Catalog display |
-| `bin/lib/media/common.ts` | 75 | Shared media CLI inputs and options |
+| `bin/lib/media/catalogCmd.ts` | 30 | Catalog display |
+| `bin/lib/media/common.ts` | 97 | Shared media CLI inputs and options |
 | `bin/lib/media/jobCmd.ts` | 23 | Media job CLI actions |
 | `bin/lib/media/keysCmd.ts` | 58 | Media key CLI actions |
 | `bin/lib/media/progress.ts` | 18 | Media progress output |
@@ -198,7 +198,7 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/packageCli.ts` | 54 | Package-local dependency CLI resolution and Node invocation contract |
 | `lib/errorClassify.ts` | 110 | Upstream/OAuth error classifier for stable error codes, including provider validation errors |
 | `lib/generationErrors.ts` | 271 | Generation error normalization, retry classification, status mapping |
-| `lib/historyList.ts` | 237 | History reconstruction from generated assets, sidecars, embedded XMP metadata fallback, session-aware rows; media rows expose route, settings, billed and estimate |
+| `lib/historyList.ts` | 238 | History reconstruction from generated assets, sidecars, embedded XMP metadata fallback, session-aware rows; media rows expose route, settings, billed and estimate |
 | `lib/videoContinuity.ts` | 193 | Video active-prompt guard, generated video sidecar lineage read/normalize/append, max-4 continuity retention, planner context formatting |
 | `lib/videoFrameExtract.ts` | 100 | Generated-dir-safe MP4 validation and ffmpeg frame extraction for video frame/analyze/continue workflows |
 | `lib/videoGenerationRequest.ts` | 166 | Shared generate-request contract: mode inference, mutually-exclusive source guard, and duration/resolution/aspect defaults for UI, CLI, agent, and route |
@@ -325,7 +325,7 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/videoExtendI2vOperation.ts` | 105 | Actual whole last-frame background operation Promise, preserving phase/persistence/terminal order |
 | `lib/grokVideoPlannerPrompt.ts` | 225 | Grok video planner prompt construction |
 | `lib/historyIndex.ts` | 57 | Generated-history index construction and lookup |
-| `lib/historyQuery.ts` | 138 | GET /api/history query parsing, filters, period, order, page cut, matched count, model facets and folder lookup |
+| `lib/historyQuery.ts` | 140 | GET /api/history query parsing, filters, period, order, page cut, matched count, model facets and folder lookup |
 | `lib/imageThumb.ts` | 50 | Image thumbnail generation helpers |
 | `lib/maskedEditComposite.ts` | 98 | Masked-edit pixel lock: restores source pixels wherever the edit mask is opaque (`features.preserveOutsideMask`); RGBA blend, 4096² cap, one composite at a time |
 | `lib/multimodeHelpers.ts` | 48 | Shared multimode generation helpers |

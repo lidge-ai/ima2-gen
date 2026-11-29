@@ -1,8 +1,10 @@
 import { assertPublicHttps } from "../../../mcp/downloadMediaResult.js";
+import type { McpPresetValue } from "../../../mcp/modelCapabilities.js";
 import type { MediaTaskPoll } from "../../../mcp/providerAdapter.js";
 import { listProviders } from "../../../mcp/providerRegistry.js";
 import type {
-  MediaAdapterContext, MediaJobState, MediaMcpConnectionManager, MediaOutput, MediaProviderError,
+  MediaAdapterContext, MediaJobState, MediaKind, MediaMcpConnectionManager, MediaOptionSpec,
+  MediaOutput, MediaProviderError, MediaSubmitRequest, MediaTask, MediaTaskFieldName,
 } from "../contract.js";
 
 export type AssertPublicTarget = (url: URL) => Promise<void>;
@@ -72,6 +74,100 @@ export function rejectUnknownVendorOptions(vendorOptions: Readonly<Record<string
   for (const key of Object.keys(vendorOptions)) {
     if (!allowed.has(key)) {
       throw new McpAdapterError("UNKNOWN_OPTION", `Unsupported vendor option: ${key}`, { category: "invalid-request", status: 400 });
+    }
+  }
+}
+
+export interface NumericOptionRule {
+  integer?: boolean;
+  min?: number;
+  max?: number;
+  allowed?: readonly number[];
+}
+
+export function coerceBooleanOption(name: string, value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new McpAdapterError("INVALID_OPTION", `${name} must be a boolean`, { category: "invalid-request", status: 400 });
+}
+
+export function coerceNumberOption(name: string, value: unknown, rule?: NumericOptionRule): number {
+  let num: number;
+  if (typeof value === "number") {
+    num = value;
+  } else if (typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value.trim())) {
+    num = Number(value.trim());
+  } else {
+    throw new McpAdapterError("INVALID_OPTION", `${name} must be a number`, { category: "invalid-request", status: 400 });
+  }
+  if (!Number.isFinite(num)) {
+    throw new McpAdapterError("INVALID_OPTION", `${name} must be a finite number`, { category: "invalid-request", status: 400 });
+  }
+  if (rule?.integer && !Number.isInteger(num)) {
+    throw new McpAdapterError("INVALID_OPTION", `${name} must be an integer`, { category: "invalid-request", status: 400 });
+  }
+  if (rule?.min !== undefined && num < rule.min) {
+    throw new McpAdapterError("INVALID_OPTION", `${name} must be >= ${rule.min}`, { category: "invalid-request", status: 400 });
+  }
+  if (rule?.max !== undefined && num > rule.max) {
+    throw new McpAdapterError("INVALID_OPTION", `${name} must be <= ${rule.max}`, { category: "invalid-request", status: 400 });
+  }
+  if (rule?.allowed && !rule.allowed.includes(num)) {
+    throw new McpAdapterError("INVALID_OPTION", `${name} must be one of ${rule.allowed.join(", ")}`, { category: "invalid-request", status: 400 });
+  }
+  return num;
+}
+
+export function coerceVendorOptions(
+  vendorOptions: Readonly<Record<string, unknown>> | undefined,
+  optionSpecs: readonly MediaOptionSpec[],
+  numericRules: Readonly<Record<string, NumericOptionRule>> = {},
+  task?: MediaTask,
+): Record<string, McpPresetValue> {
+  const byName = new Map(optionSpecs.map((spec) => [spec.name, spec]));
+  rejectUnknownVendorOptions(vendorOptions, new Set(byName.keys()));
+  const out: Record<string, McpPresetValue> = {};
+  for (const [key, raw] of Object.entries(vendorOptions ?? {})) {
+    if (raw === undefined) continue;
+    const spec = byName.get(key)!;
+    if (spec.tasks && task && !spec.tasks.includes(task)) {
+      throw new McpAdapterError("UNKNOWN_OPTION", `Option ${key} is not supported for task ${task}`, { category: "invalid-request", status: 400 });
+    }
+    const numRule = numericRules[key];
+    if (numRule) {
+      out[key] = coerceNumberOption(key, raw, numRule);
+    } else if (spec.type === "boolean") {
+      out[key] = coerceBooleanOption(key, raw);
+    } else if (spec.type === "enum") {
+      if (typeof raw !== "string" || (spec.values && !spec.values.includes(raw))) {
+        throw new McpAdapterError("INVALID_OPTION", `${key} must be one of ${(spec.values ?? []).join(", ")}`, { category: "invalid-request", status: 400 });
+      }
+      out[key] = raw;
+    } else {
+      if (typeof raw !== "string" || raw.trim().length === 0 || (spec.maxLength !== undefined && raw.length > spec.maxLength)) {
+        throw new McpAdapterError("INVALID_OPTION", `${key} must be a non-empty string`, { category: "invalid-request", status: 400 });
+      }
+      out[key] = raw.trim();
+    }
+  }
+  for (const spec of optionSpecs) {
+    if (spec.required && (!spec.tasks || !task || spec.tasks.includes(task)) && out[spec.name] === undefined) {
+      throw new McpAdapterError("INVALID_OPTION", `Missing required vendor option: ${spec.name}`, { category: "invalid-request", status: 400 });
+    }
+  }
+  return out;
+}
+
+const ALL_TASK_FIELDS: readonly MediaTaskFieldName[] = [
+  "prompt", "negativePrompt", "durationSec", "resolution", "aspectRatio", "audio", "seed", "count", "quality",
+];
+
+export function rejectDisallowedTaskFields(request: MediaSubmitRequest, accepts: readonly MediaTaskFieldName[]): void {
+  const allowed = new Set(accepts);
+  for (const field of ALL_TASK_FIELDS) {
+    if (!allowed.has(field) && request[field] !== undefined) {
+      throw new McpAdapterError("INVALID_REQUEST", `${request.model} (${request.task}) does not accept ${field}`, { category: "invalid-request", status: 400 });
     }
   }
 }
@@ -157,7 +253,7 @@ export async function validateOutputUrl(rawUrl: string, assertTarget: AssertPubl
   return parsed.toString();
 }
 
-function guessOutputMime(rawUrl: string, kind: "image" | "video"): string {
+export function guessOutputMime(rawUrl: string, kind: MediaKind | "3d"): string {
   const path = new URL(rawUrl).pathname.toLowerCase();
   if (path.endsWith(".png")) return "image/png";
   if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
@@ -166,12 +262,21 @@ function guessOutputMime(rawUrl: string, kind: "image" | "video"): string {
   if (path.endsWith(".mp4")) return "video/mp4";
   if (path.endsWith(".webm")) return "video/webm";
   if (path.endsWith(".mov")) return "video/quicktime";
-  return kind === "video" ? "video/mp4" : "image/png";
+  if (path.endsWith(".mp3")) return "audio/mpeg";
+  if (path.endsWith(".wav")) return "audio/wav";
+  if (path.endsWith(".m4a")) return "audio/mp4";
+  if (path.endsWith(".ogg")) return "audio/ogg";
+  if (path.endsWith(".flac")) return "audio/flac";
+  if (path.endsWith(".glb")) return "model/gltf-binary";
+  if (kind === "video") return "video/mp4";
+  if (kind === "audio") return "audio/mpeg";
+  if (kind === "3d") return "model/gltf-binary";
+  return "image/png";
 }
 
 export async function toMcpPollState(
   poll: MediaTaskPoll,
-  kind: "image" | "video",
+  kind: MediaKind,
   errorPrefix: string,
   assertTarget: AssertPublicTarget = assertPublicHttps,
 ): Promise<MediaJobState> {

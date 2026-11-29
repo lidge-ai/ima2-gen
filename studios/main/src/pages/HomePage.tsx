@@ -52,12 +52,12 @@ const TOOLS: { path: string; icon: IconName; title: keyof typeof M.en; body: key
 function KeyBanner() {
   const t = useT(M);
   const keys = useStudio((s) => s.keys);
-  const hasConnectedMcp = useStudio((s) =>
-    s.catalog?.providers.some((p) => p.route === "mcp" && p.keyConfigured) ?? false,
+  const hasConnectedAccount = useStudio((s) =>
+    s.catalog?.providers.some((p) => (p.route === "mcp" || p.route === "session") && p.keyConfigured) ?? false,
   );
   // Asked only once the key list says there is none; the catalog can arrive first.
   const loaded = useStudio((s) => s.keysLoaded);
-  if (!loaded || keys.some((k) => k.configured) || hasConnectedMcp) return null;
+  if (!loaded || keys.some((k) => k.configured) || hasConnectedAccount) return null;
   return (
     <a className="banner" href={href("keys")}>
       <Icon name="key" />

@@ -18,7 +18,7 @@ async function listImageFiles(baseDir: string) {
       const full = join(dir, entry.name);
       if (entry.isDirectory() && depth > 0) {
         await walk(full, depth - 1);
-      } else if (entry.isFile() && /\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|mp3|wav|m4a|ogg|flac)$/i.test(entry.name) && !entry.name.endsWith(".thumb.jpg")) {
+      } else if (entry.isFile() && /\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|mp3|wav|m4a|ogg|flac|glb)$/i.test(entry.name) && !entry.name.endsWith(".thumb.jpg")) {
         out.push({ full, rel: full.slice(baseDir.length + 1), name: entry.name });
       }
     }
@@ -36,14 +36,15 @@ export async function listHistoryRows(baseDir = config.storage.generatedDir) {
     const st = await stat(full).catch(() => null);
     const meta = await readImageMetadata(full, rel);
     const isVideo = /\.(mp4|webm|mov)$/i.test(name);
-    // Media adapters (ElevenLabs, Cartesia, Mirelo) save audio; it has no thumbnail.
+    // Media adapters (ElevenLabs, Cartesia, Mirelo) save audio; 3D actions save .glb; neither has a thumbnail.
     const isAudio = /\.(mp3|wav|m4a|ogg|flac)$/i.test(name);
+    const is3d = /\.glb$/i.test(name);
     const encodedUrl = `/generated/${rel.split("/").map(encodeURIComponent).join("/")}`;
     let thumb: string | null = null;
     if (isVideo) {
       const thumbExists = await stat(thumbPathForVideo(full)).then(() => true, () => false);
       if (thumbExists) thumb = thumbUrlForVideo(encodedUrl);
-    } else if (!isAudio) {
+    } else if (!isAudio && !is3d) {
       const imgThumbExists = await stat(thumbPathForImage(full)).then(() => true, () => false);
       if (imgThumbExists) thumb = thumbUrlForImage(encodedUrl);
     }
@@ -51,7 +52,7 @@ export async function listHistoryRows(baseDir = config.storage.generatedDir) {
       filename: rel,
       url: `/generated/${rel.split("/").map(encodeURIComponent).join("/")}`,
       thumb,
-      mediaType: meta?.mediaType || (isVideo ? "video" : isAudio ? "audio" : "image"),
+      mediaType: meta?.mediaType || (isVideo ? "video" : isAudio ? "audio" : is3d ? "3d" : "image"),
       video: meta?.video || null,
       videoSeries: meta?.videoSeries || null,
       videoContinuity: meta?.videoContinuity || null,
@@ -103,7 +104,7 @@ export async function listHistoryRows(baseDir = config.storage.generatedDir) {
       sequenceStatus: meta?.sequenceStatus || null,
       // Media adapter and workflow provenance (lib/providers/media sidecars).
       adapter: meta?.adapter || null,
-      route: meta?.route === "direct" || meta?.route === "aggregator" || meta?.route === "local" || meta?.route === "mcp" ? meta.route : null,
+      route: meta?.route === "direct" || meta?.route === "aggregator" || meta?.route === "local" || meta?.route === "mcp" || meta?.route === "session" ? meta.route : null,
       media: meta?.media && typeof meta.media === "object" ? meta.media : null,
       billed: meta?.billed && typeof meta.billed === "object" ? meta.billed : null,
       estimate: meta?.estimate && typeof meta.estimate === "object" ? meta.estimate : null,

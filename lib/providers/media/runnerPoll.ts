@@ -31,7 +31,11 @@ export function normalizeAdapterError(adapter: MediaProviderAdapter, error: unkn
 }
 
 export function adapterJobError(adapter: MediaProviderAdapter, error: unknown, secrets: readonly string[]): MediaJobError {
-  if (error instanceof MediaJobError) return error;
+  if (error instanceof MediaJobError) {
+    const safe = redactSecrets(error.message, secrets);
+    if (safe === error.message) return error;
+    return new MediaJobError(error.code, safe, { status: error.status, category: error.category, retryable: error.retryable });
+  }
   return mediaJobErrorFromProvider(normalizeAdapterError(adapter, error, secrets));
 }
 
@@ -41,8 +45,12 @@ export interface PollLoopArgs {
   actx: MediaAdapterContext;
   job: MediaJobRef;
   signal: AbortSignal;
-  secrets: readonly string[];
+  secrets: readonly string[] | (() => readonly string[]);
   onProgress: (state: { status: "queued" | "running"; progress?: number | undefined; detail?: string | undefined }) => void;
+}
+
+function readSecrets(secrets: PollLoopArgs["secrets"]): readonly string[] {
+  return typeof secrets === "function" ? secrets() : secrets;
 }
 
 async function pollOnce(args: PollLoopArgs, failures: number): Promise<{ state?: MediaJobState; failures: number }> {
@@ -50,7 +58,7 @@ async function pollOnce(args: PollLoopArgs, failures: number): Promise<{ state?:
     return { state: await args.adapter.poll(args.actx, args.job), failures: 0 };
   } catch (error) {
     if (args.signal.aborted) throw error;
-    const err = normalizeAdapterError(args.adapter, error, args.secrets);
+    const err = normalizeAdapterError(args.adapter, error, readSecrets(args.secrets));
     if (!err.retryable || failures + 1 > MAX_POLL_RETRIES) throw mediaJobErrorFromProvider(err);
     return { failures: failures + 1 };
   }

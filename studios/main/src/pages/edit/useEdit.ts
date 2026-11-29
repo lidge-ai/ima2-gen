@@ -38,7 +38,7 @@ export function useEdit(catalog: Catalog, requested: string | undefined) {
   const priced = route ?? (choice.kind === "needs-key" ? choice.route : undefined);
   const billed = billedSeconds(form, state);
   // The server prices what the tool would send, for the billed length (the source clip when the route bills by it).
-  const quotable = model && form && priced && (billed !== null || priced.route === "local" || priced.route === "mcp");
+  const quotable = model && form && priced && (billed !== null || priced.route === "local" || priced.route === "mcp" || priced.route === "session");
   const quote = useServerQuote(quotable ? { ...toBody(model, form, state, priced.providerId), ...(billed !== null ? { durationSec: billed } : {}) } : null);
   const cost = quoteText(quote);
   const missing = problem(model, form, state);

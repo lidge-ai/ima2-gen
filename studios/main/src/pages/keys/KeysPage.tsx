@@ -5,6 +5,7 @@ import type { Catalog, KeyStatus } from "@ima2/studio-kit";
 import { useStudio, useStudioApi } from "../../studio/context.tsx";
 import { McpProviderRow } from "./McpProviderRow.tsx";
 import { ProviderRow } from "./ProviderRow.tsx";
+import { SessionProviderRow } from "./SessionProviderRow.tsx";
 import "../../styles/keys.css";
 
 function useInitialKeys(retry: number) {
@@ -45,6 +46,7 @@ function ProviderGroups({
   const t = useT(M);
   // A keyless provider (a local server) has no key or account to manage, so it has no row here.
   const providers = catalog.providers.filter((p) => !p.keyless && (p.label + " " + p.id).toLowerCase().includes(query.toLowerCase()));
+  const sessionGroup = providers.filter((provider) => provider.route === "session");
   const mcpGroup = providers.filter((provider) => provider.route === "mcp");
   return (
     <>
@@ -66,6 +68,19 @@ function ProviderGroups({
           </section>
         ) : null;
       })}
+      {sessionGroup.length ? (
+        <section className="key-group" key="session">
+          <h2>{t("sessionAccounts")}</h2>
+          {sessionGroup.map((provider) => (
+            <SessionProviderRow
+              key={provider.id}
+              provider={provider}
+              models={catalog.models.filter((m) => m.routes.some((r) => r.providerId === provider.id))}
+              focused={focus === provider.sessionProvider || focus === provider.id || focus === provider.keyVocabulary}
+            />
+          ))}
+        </section>
+      ) : null}
       {mcpGroup.length ? (
         <section className="key-group" key="mcp">
           <h2>{t("mcpAccounts")}</h2>

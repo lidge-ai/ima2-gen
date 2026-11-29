@@ -24,7 +24,9 @@ export type {
   MediaInputRequirement, MediaInputRole, MediaKind, MediaModelSpec, MediaOptionSpec, MediaPrice, MediaProviderError, MediaTask, MediaTaskFieldName, MediaTaskFields, MediaVoice,
 };
 
-export type RouteKind = "direct" | "aggregator" | "local" | "mcp";
+export type RouteKind = "direct" | "aggregator" | "local" | "mcp" | "session";
+
+export type SessionState = "ready" | "not_logged_in" | "reauth_required";
 
 export type McpConnectionState = "disconnected" | "connecting" | "auth_required" | "connected" | "offline" | "error";
 
@@ -46,7 +48,7 @@ export interface McpProviderInfo {
   status: McpProviderStatus;
 }
 
-/** One adapter that can run a model: a direct maker API, an aggregator, the user's own machine ("local"), or a connected MCP account ("mcp"). */
+/** One adapter that can run a model: a direct maker API, an aggregator, the user's own machine ("local"), a connected MCP account ("mcp"), or a signed-in OAuth session ("session"). */
 export interface CatalogRoute {
   providerId: string;
   route: RouteKind;
@@ -54,7 +56,7 @@ export interface CatalogRoute {
   upstreamId: string;
   pricing: readonly MediaPrice[];
   docsUrl: string;
-  /** True when the server holds a usable key for this provider, an active MCP connection, or the route needs none. Never the key itself. */
+  /** True when the server holds a usable key for this provider, an active MCP/OAuth session, or the route needs none. Never the key itself. */
   keyConfigured: boolean;
   /** Tasks this route serves; a route may serve fewer than the model lists. Absent on older servers. */
   tasks?: readonly MediaTask[];
@@ -62,6 +64,8 @@ export interface CatalogRoute {
   keyless?: boolean;
   /** MCP provider id when route === "mcp". */
   mcpProvider?: string;
+  /** OAuth session provider id when route === "session". */
+  sessionProvider?: string;
 }
 
 /** GET /api/media/voices: the voices a route with a "voice" option can use. */
@@ -103,6 +107,9 @@ export interface CatalogProvider {
   mcpState?: McpConnectionState;
   mcpExecutable?: boolean;
   mcpLockReason?: string;
+  sessionProvider?: string;
+  sessionState?: SessionState;
+  sessionLoginCommand?: string;
 }
 
 export interface Catalog {

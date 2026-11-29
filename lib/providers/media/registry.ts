@@ -114,12 +114,12 @@ export class MediaRegistry {
   }
 
   /**
-   * The same catalog without "local" or "mcp" routes, for a shared web server: neither local
-   * hardware nor the host user's signed-in remote MCP sessions may be exposed to remote users.
+   * The same catalog without "local", "mcp" or "session" routes, for a shared web server: neither
+   * local hardware nor the host user's signed-in MCP or OAuth sessions may be exposed to remote users.
    */
   withoutHostSessions(): MediaRegistry {
     this.hostSessionsSafe ??= new MediaRegistry(
-      this.listAdapters().filter((adapter) => adapter.route !== "local" && adapter.route !== "mcp"),
+      this.listAdapters().filter((adapter) => adapter.route !== "local" && adapter.route !== "mcp" && adapter.route !== "session"),
     );
     return this.hostSessionsSafe;
   }
@@ -192,7 +192,12 @@ export function selectMediaRoute(
       return routeError("MEDIA_TASK_UNSUPPORTED", 400, `${model.id} via ${chosen.adapter.id} does not support ${options.task}`, ids);
     }
     if (!options.hasKey(chosen.adapter)) {
-      return routeError("MEDIA_KEY_MISSING", 400, `No key saved for ${chosen.adapter.label}`, [chosen.adapter.id]);
+      const msg = chosen.adapter.route === "session"
+        ? `Sign in to ${chosen.adapter.label} to use ${chosen.adapter.id}`
+        : chosen.adapter.route === "mcp"
+          ? `Connect ${chosen.adapter.label} to use ${chosen.adapter.id}`
+          : `No key saved for ${chosen.adapter.label}`;
+      return routeError("MEDIA_KEY_MISSING", 400, msg, [chosen.adapter.id]);
     }
     return { ok: true, adapter: chosen.adapter, spec: chosen.spec };
   }
@@ -201,7 +206,14 @@ export function selectMediaRoute(
   const keyed = preferredCandidate(capable, options.hasKey);
   if (!keyed) {
     const names = capable.map((c) => c.adapter.id);
-    return routeError("MEDIA_KEY_MISSING", 400, `No key saved for any route to ${model.id} (${names.join(", ")})`, names);
+    const allSession = capable.every((c) => c.adapter.route === "session");
+    const allMcp = capable.every((c) => c.adapter.route === "mcp");
+    const msg = allSession
+      ? `Sign in to a session route for ${model.id} (${names.join(", ")})`
+      : allMcp
+        ? `Connect an MCP route for ${model.id} (${names.join(", ")})`
+        : `No key saved for any route to ${model.id} (${names.join(", ")})`;
+    return routeError("MEDIA_KEY_MISSING", 400, msg, names);
   }
   return { ok: true, adapter: keyed.adapter, spec: keyed.spec };
 }

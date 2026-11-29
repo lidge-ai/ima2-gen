@@ -16,7 +16,7 @@ import type {
 
 interface ProviderDef {
   label: string;
-  route: "direct" | "aggregator" | "local" | "mcp";
+  route: "direct" | "aggregator" | "local" | "mcp" | "session";
   consoleUrl: string;
   extraFields?: CatalogProvider["extraFields"];
   /** A route on the person's own machine (ComfyUI): no key, no provider price. */
@@ -25,6 +25,9 @@ interface ProviderDef {
   mcpProvider?: string;
   mcpExecutable?: boolean;
   mcpLockReason?: string;
+  /** OAuth session provider id when route === "session". */
+  sessionProvider?: string;
+  sessionLoginCommand?: string;
 }
 
 const PROVIDERS: Record<string, ProviderDef> = {
@@ -439,6 +442,7 @@ function toModel(row: ModelRow, keyed: ReadonlySet<string>): CatalogModel {
       keyConfigured: keyed.has(providerId) || !!def.keyless,
       ...(def.keyless ? { keyless: true } : {}),
       ...(def.mcpProvider ? { mcpProvider: def.mcpProvider } : {}),
+      ...(def.sessionProvider ? { sessionProvider: def.sessionProvider } : {}),
       ...(ROUTE_TASKS[id]?.[providerId] ? { tasks: ROUTE_TASKS[id]![providerId]! } : {}),
     };
   });
@@ -469,6 +473,11 @@ export function makeCatalog(keyed: ReadonlySet<string>): Catalog {
       mcpState: keyed.has(id) ? "connected" as const : "disconnected" as const,
       mcpExecutable: def.mcpExecutable ?? true,
       ...(def.mcpLockReason ? { mcpLockReason: def.mcpLockReason } : {}),
+    } : {}),
+    ...(def.sessionProvider ? {
+      sessionProvider: def.sessionProvider,
+      sessionState: keyed.has(id) ? "ready" as const : "not_logged_in" as const,
+      ...(def.sessionLoginCommand ? { sessionLoginCommand: def.sessionLoginCommand } : {}),
     } : {}),
     ...(def.extraFields ? { extraFields: def.extraFields } : {}),
   }));
@@ -504,6 +513,7 @@ export function wireCatalog(keys: import("./keys.ts").Keys) {
       hasKey: route.keyConfigured,
       ...(route.keyless ? { keyless: true } : {}),
       ...(route.mcpProvider ? { mcpProvider: route.mcpProvider } : {}),
+      ...(route.sessionProvider ? { sessionProvider: route.sessionProvider } : {}),
     })),
     defaultRoute: model.routes.find((route) => route.keyConfigured)?.providerId ?? null,
   }));
@@ -522,7 +532,12 @@ export function wireCatalog(keys: import("./keys.ts").Keys) {
       ...(provider.mcpExecutable !== undefined ? { mcpExecutable: provider.mcpExecutable } : {}),
       ...(provider.mcpLockReason ? { mcpLockReason: provider.mcpLockReason } : {}),
     } : {}),
-    keySource: provider.mcpProvider ? null : keys.env.has(provider.id) ? "env" : provider.keyConfigured ? "config" : null,
+    ...(provider.sessionProvider ? {
+      sessionProvider: provider.sessionProvider,
+      ...(provider.sessionState ? { sessionState: provider.sessionState } : {}),
+      ...(provider.sessionLoginCommand ? { sessionLoginCommand: provider.sessionLoginCommand } : {}),
+    } : {}),
+    keySource: provider.mcpProvider || provider.sessionProvider ? null : keys.env.has(provider.id) ? "env" : provider.keyConfigured ? "config" : null,
     maskedKey: null,
     extraFields: (provider.extraFields ?? []).map((field) => ({
       ...field,

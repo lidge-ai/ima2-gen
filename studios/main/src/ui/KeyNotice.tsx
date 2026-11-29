@@ -13,6 +13,11 @@ const M = messages(
     body: "ima2 calls the provider with your own key at its published price. Paste a key here; your prompt and settings stay as they are.",
     mcpTitle: "Connect {provider} to run this model",
     mcpBody: "Runs on your connected {provider} account credits. Your prompt and settings stay as they are.",
+    sessionTitle: "Sign in to {provider} to run this model",
+    sessionBody: "Uses your signed-in {provider} account subscription or credits. Your prompt and settings stay as they are.",
+    sessionHint: "Run this command in your terminal to sign in, then click Refresh:",
+    sessionReauth: "Your {provider} session expired. Sign in again, then click Refresh:",
+    sessionReady: "Signed in. You can generate now.",
     via: "Key for",
     get: "Get a key from {provider}",
     newTab: "(new tab)",
@@ -41,6 +46,11 @@ const M = messages(
     body: "ima2는 내 키로 제공업체를 부르고, 제공업체가 공개한 가격을 그대로 써요. 여기에 키를 붙여 넣으면 프롬프트와 설정은 그대로 남아요.",
     mcpTitle: "이 모델을 실행하려면 {provider} 연결이 필요해요",
     mcpBody: "연결된 {provider} 계정의 크레딧으로 실행해요. 프롬프트와 설정은 그대로 남아요.",
+    sessionTitle: "이 모델을 실행하려면 {provider} 로그인이 필요해요",
+    sessionBody: "로그인한 {provider} 계정의 구독 또는 크레딧으로 실행해요. 프롬프트와 설정은 그대로 남아요.",
+    sessionHint: "터미널에서 아래 명령으로 로그인한 뒤 새로고침을 눌러 주세요:",
+    sessionReauth: "{provider} 세션이 만료되었어요. 다시 로그인한 뒤 새로고침을 눌러 주세요:",
+    sessionReady: "로그인을 확인했어요. 이제 생성할 수 있어요.",
     via: "키를 넣을 곳",
     get: "{provider}에서 키 발급",
     newTab: "(새 탭)",
@@ -226,6 +236,44 @@ function McpConnectEntry({ provider, mcpProvider }: { provider: CatalogProvider;
   );
 }
 
+function SessionSignInEntry({ provider }: { provider: CatalogProvider }) {
+  const t = useT(M);
+  const studio = useStudioApi();
+  const groupId = useId();
+  const [busy, setBusy] = useState(false);
+  const cmd = provider.sessionLoginCommand ?? "ima2 login";
+  const reauth = provider.sessionState === "reauth_required";
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      await studio.refreshCatalog();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="key-entry" role="group" aria-labelledby={groupId}>
+      <span id={groupId} className="visually-hidden">
+        {provider.label}
+      </span>
+      <p className="notice-body">
+        {reauth ? t("sessionReauth", { provider: provider.label }) : t("sessionHint")}
+      </p>
+      <div className="key-entry-actions">
+        <code>{cmd}</code>
+        <button type="button" className="btn" disabled={busy} onClick={() => void refresh()}>
+          {t("mcpRefresh")}
+        </button>
+      </div>
+      {provider.keyConfigured ? (
+        <p role="status" className="key-entry-ok">
+          {t("sessionReady")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Shown instead of running when no candidate route has a key or connected account.
  * Keys or account sign-in happen inline, so the person keeps their prompt and settings.
@@ -243,15 +291,26 @@ export function KeyNotice({ routes, providers }: Props) {
   const current = rows.find((r) => r.provider.id === chosen) ?? rows[0];
   if (!current) return null;
   const mcpId = current.route.route === "mcp" ? (current.route.mcpProvider ?? current.provider.mcpProvider) : undefined;
+  const sessionId = current.route.route === "session" ? (current.route.sessionProvider ?? current.provider.sessionProvider ?? current.provider.id) : undefined;
+  const title = mcpId
+    ? t("mcpTitle", { provider: current.provider.label })
+    : sessionId
+      ? t("sessionTitle", { provider: current.provider.label })
+      : t("title");
+  const body = mcpId
+    ? t("mcpBody", { provider: current.provider.label })
+    : sessionId
+      ? t("sessionBody", { provider: current.provider.label })
+      : t("body");
   return (
     <section className="notice key-notice" aria-labelledby={titleId}>
       <Icon name="key" />
       <div>
         <p className="notice-title" id={titleId}>
-          {mcpId ? t("mcpTitle", { provider: current.provider.label }) : t("title")}
+          {title}
         </p>
         <p className="notice-body">
-          {mcpId ? t("mcpBody", { provider: current.provider.label }) : t("body")}
+          {body}
         </p>
         {rows.length > 1 ? (
           <div className="chip-row" role="group" aria-label={t("via")}>
@@ -264,11 +323,13 @@ export function KeyNotice({ routes, providers }: Props) {
         ) : null}
         {mcpId ? (
           <McpConnectEntry key={current.provider.id} provider={current.provider} mcpProvider={mcpId} />
+        ) : sessionId ? (
+          <SessionSignInEntry key={current.provider.id} provider={current.provider} />
         ) : (
           <KeyEntry key={current.provider.id} provider={current.provider} />
         )}
-        <a className="muted-link" href={href("keys", { focus: mcpId ?? current.provider.keyVocabulary })}>
-          {t(mcpId ? "allAccounts" : "allKeys")}
+        <a className="muted-link" href={href("keys", { focus: mcpId ?? sessionId ?? current.provider.keyVocabulary })}>
+          {t(mcpId || sessionId ? "allAccounts" : "allKeys")}
         </a>
       </div>
     </section>

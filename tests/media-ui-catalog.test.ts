@@ -43,7 +43,7 @@ test("accepts only advertised values and picks the mark before primary", () => {
 // ── Classic picker: tasks, routes, model list, selection (L11) ──
 const { inferTask, inputLimits, inputProblem, inputRoles, modelTasks, routeTasks } = await import("../ui/src/lib/mediaTasks.js");
 const { autoRoute, candidateRoutes, lowestPrice, resolveRoute } = await import("../ui/src/lib/mediaRoutes.js");
-const { filterModels, groupModels, isMcpOnlyModel, modelFacts, offeredFeatures, resolutionRank, sortModels, suggestModels, unsupportedModels } = await import("../ui/src/lib/mediaModelList.js");
+const { filterModels, groupModels, isMcpOnlyModel, isSessionOnlyModel, modelFacts, offeredFeatures, resolutionRank, sortModels, suggestModels, unsupportedModels } = await import("../ui/src/lib/mediaModelList.js");
 const { defaultDuration, defaultResolution, parseSeed, reconcileSelection } = await import("../ui/src/lib/mediaSelection.js");
 const { parseMediaSelection } = await import("../ui/src/lib/mediaSelectionStore.js");
 
@@ -388,4 +388,21 @@ test("an MCP route resolves by connection state and is identified as MCP-only wh
 
   const mixedModel = model("runway/gen-4.5", [connectedMcp, route("fal", { hasKey: true, pricing: [price(0.1)] })]);
   assert.equal(isMcpOnlyModel(mixedModel, "text-to-video"), false);
+});
+
+test("a session route resolves by sign-in state and is identified as session-only when no other route runs", () => {
+  const signedOut = route("openai-oauth", { route: "session", sessionProvider: "openai-oauth", tasks: ["text-to-image"], hasKey: false });
+  const signedIn = { ...signedOut, hasKey: true };
+  const sessionOnly = model("openai/gpt-image-2", [signedOut], { kind: "image" });
+  assert.deepEqual(resolveRoute(sessionOnly, { routeMode: "auto", task: "text-to-image" }), { route: signedOut, state: "needs-key" });
+  assert.equal(isSessionOnlyModel(sessionOnly, "text-to-image"), true);
+  assert.equal(modelFacts(sessionOnly, "text-to-image").runnable, false);
+
+  const readySession = model("openai/gpt-image-2", [signedIn], { kind: "image" });
+  assert.deepEqual(resolveRoute(readySession, { routeMode: "auto", task: "text-to-image" }), { route: signedIn, state: "auto" });
+  assert.equal(isSessionOnlyModel(readySession, "text-to-image"), true);
+  assert.equal(modelFacts(readySession, "text-to-image").runnable, true);
+
+  const mixed = model("openai/gpt-image-2", [signedIn, route("openai", { route: "direct", tasks: ["text-to-image"], hasKey: true, pricing: [price(0.03, "image")] })], { kind: "image" });
+  assert.equal(isSessionOnlyModel(mixed, "text-to-image"), false);
 });

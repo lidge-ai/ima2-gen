@@ -1,5 +1,5 @@
 import type {
-  MediaKind, MediaMcpConnectionManager, MediaModelSpec, MediaPrice, MediaProviderAdapter, MediaSubmitRequest,
+  MediaKind, MediaMcpConnectionManager, MediaModelSpec, MediaPrice, MediaProviderAdapter, MediaSessionRuntime, MediaSubmitRequest,
 } from "./contract.js";
 import type { ResolvedMediaCredential } from "./credentials.js";
 import type { InputLengthProbe } from "./inputLength.js";
@@ -14,6 +14,8 @@ export interface MediaRunnerDeps {
   env?: Readonly<Record<string, string | undefined>>;
   /** Live MCP connection manager for route: "mcp" adapters; omitted on shared web access. */
   mcpConnectionManager?: MediaMcpConnectionManager;
+  /** Live OAuth session runtime for route: "session" adapters; omitted on shared web access. */
+  sessionRuntime?: MediaSessionRuntime;
   /** Transport handed to adapters and used for downloads. Tests inject a fake. */
   fetch?: typeof fetch;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;

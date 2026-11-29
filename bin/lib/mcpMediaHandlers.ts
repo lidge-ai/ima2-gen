@@ -8,6 +8,7 @@ const outputFields = ["filename", "url", "mediaType", "mimeType", "createdAt", "
 const jobFields = ["requestId", "kind", "status", "startedAt", "finishedAt", "errorCode", "model", "adapter", "workflow", "progress", "phase", "phaseAt"];
 const metaFields = ["adapter", "model", "workflow", "sessionId", "kind", "filename"];
 const doneFields = ["requestId", "jobId", "model", "adapter", "workflow", "estimate", "steps", "filename", "url", "mediaType", "elapsed"];
+const actionExtraFields = ["keyframeUrl", "keyframeTimestampSeconds", "nextArguments"];
 
 function record(value: unknown): Dict {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Dict : {};
@@ -69,6 +70,38 @@ async function mediaSubmit(base: string, args: Dict, options: HandlerOptions): P
   });
   return projectCompletion(data);
 }
+async function mediaMcpStatus(base: string, args: Dict): Promise<Dict> {
+  return typeof args.provider === "string" ? mediaApi.mcpStatus(base, args.provider) : mediaApi.mcpProviders(base);
+}
+async function mediaMcpConnect(base: string, args: Dict): Promise<Dict> {
+  const provider = String(args.provider);
+  const result = args.action === "refresh" ? await mediaApi.mcpRefresh(base, provider) : await mediaApi.mcpConnect(base, provider);
+  const statusObj = record(result.status);
+  const authorizationUrl = typeof statusObj.authorizationUrl === "string" ? statusObj.authorizationUrl : undefined;
+  return { ...result, ...(authorizationUrl ? { authorizationUrl } : {}) };
+}
+async function mediaAction(base: string, args: Dict, options: HandlerOptions): Promise<Dict> {
+  const { action, requestId, inputs, params, wait, timeoutSec: _timeoutSec } = args;
+  assertNotAborted(options.signal);
+  const body: Dict = {
+    action: String(action),
+    ...(inputs !== undefined ? { inputs } : {}),
+    ...(params !== undefined ? { params } : {}),
+  };
+  const data = await mediaApi.submitMediaAction(base, body, {
+    requestId: String(requestId), wait: wait === true, ...waitOptions(args, options, 600),
+  });
+  if (data.sync === true) {
+    return {
+      ok: data.ok ?? true,
+      sync: true,
+      action: data.action ?? action,
+      ...(data.adapter !== undefined ? { adapter: data.adapter } : {}),
+      data: data.data,
+    };
+  }
+  return { sync: false, action: data.action ?? action, ...projectCompletion(data), ...pick(data, actionExtraFields) };
+}
 export async function handleMedia(base: string, name: string, args: Dict, options: HandlerOptions): Promise<Dict> {
   switch (name) {
     case "media_catalog": return mediaApi.publicCatalog(await mediaApi.catalog(base, catalogFilters(args)));
@@ -81,6 +114,10 @@ export async function handleMedia(base: string, name: string, args: Dict, option
     case "media_cancel": return mediaApi.cancel(base, String(args.requestId));
     case "media_result": return mediaResult(base, args);
     case "media_history": return mediaHistory(base, args);
+    case "media_mcp_status": return mediaMcpStatus(base, args);
+    case "media_mcp_connect": return mediaMcpConnect(base, args);
+    case "media_actions": return mediaApi.mediaActions(base, typeof args.provider === "string" ? args.provider : undefined);
+    case "media_action": return mediaAction(base, args, options);
     default: throw new MediaApiError("MCP_TOOL_UNKNOWN", `Unknown media tool: ${name}`);
   }
 }

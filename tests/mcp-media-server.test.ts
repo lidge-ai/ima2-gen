@@ -109,6 +109,22 @@ function respondFixture(state: FixtureState, path: string, url: URL, data: Recor
     const items = url.searchParams.has("requestId") ? (state.existing ? [historyItem()] : []) : [historyItem()];
     return json(res, { items, ...(state.historyPages ? { nextCursor: { before: page + 1, beforeFilename: `page-${page}` } } : {}) });
   }
+  if (path === "/api/mcp/providers") return json(res, { ok: true, providers: [{ id: "runway", enabled: true, executable: true, status: { provider: "runway", state: "connected" } }] });
+  if (path === "/api/mcp/providers/runway/status") return json(res, { ok: true, status: { provider: "runway", state: "connected" } });
+  if (path === "/api/mcp/providers/runway/connect") return json(res, { ok: false, status: { provider: "runway", state: "auth_required", authorizationUrl: "https://mcp.runwayml.com/oauth" } }, 202);
+  if (path === "/api/mcp/providers/runway/refresh") return json(res, { ok: true, status: { provider: "runway", state: "connected" } });
+  if (path === "/api/media/actions" && Object.keys(data).length === 0 && !url.searchParams.has("action")) {
+    return json(res, { actions: [{ id: "higgsfield:presets_show", provider: "higgsfield", adapter: "mcp-higgsfield", toolName: "presets_show", label: "Show Presets", description: "List presets", readOnly: true, billed: false, inputRoles: [], paramsSchema: {}, available: true, state: "connected" }] });
+  }
+  if (path === "/api/media/actions") {
+    if (data.action === "higgsfield:presets_show") return json(res, { ok: true, sync: true, action: data.action, adapter: "mcp-higgsfield", data: { presets: [] } });
+    const requestId = String(data.requestId);
+    json(res, { ok: true, sync: false, requestId, action: data.action, adapter: "mcp-higgsfield" }, 202);
+    if (state.autoDone) queueMicrotask(() => {
+      state.event("done", { jobId: requestId, requestId, adapter: "mcp-higgsfield", outputs: [{ filename, url: `/generated/${encodeURIComponent(filename)}`, mediaType: "image", mimeType: "image/png" }] });
+    });
+    return;
+  }
   if (path.startsWith("/generated/")) { res.writeHead(200, { "content-type": "image/png" }); res.end("fake image"); return; }
   return respondWorkflow(state, path, data, res);
 }
@@ -162,14 +178,16 @@ const cases: Array<[string, Record<string, unknown>]> = [
   ["media_catalog", {}], ["media_keys_status", {}], ["media_estimate", { model: media.model, task: media.task }],
   ["media_submit", media], ["media_job_status", { requestId: "running" }], ["media_wait", { requestId: "running", timeoutSec: 1 }],
   ["media_jobs", { all: true }], ["media_cancel", { requestId: "running" }], ["media_result", { requestId: "req-1" }],
-  ["media_history", {}], ["workflow_list", {}], ["workflow_schema", { id: workflow.id }],
+  ["media_history", {}], ["media_mcp_status", { provider: "runway" }], ["media_mcp_connect", { provider: "runway" }],
+  ["media_actions", {}], ["media_action", { action: "higgsfield:presets_show", requestId: "act-1" }],
+  ["workflow_list", {}], ["workflow_schema", { id: workflow.id }],
   ["workflow_estimate", { id: workflow.id, values: wf.values }], ["workflow_run", wf],
 ];
 
-test("listTools preserves all 14 server schemas, ordering and annotations", async () => {
+test("listTools preserves all 18 server schemas, ordering and annotations", async () => {
   const fake = await fixture(); const client = await connect(async () => fake.base);
   const list = await client.listTools();
-  assert.equal(list.tools.length, 14);
+  assert.equal(list.tools.length, 18);
   assert.deepEqual(list.tools, descriptors.map(({ name, title, description, inputSchema, outputSchema, annotations }) =>
     ({ name, title, description, inputSchema, outputSchema, annotations: { title, ...annotations } })));
 });
@@ -179,7 +197,7 @@ test("SDK validates each successful output and each structured error", async () 
   await client.listTools();
   for (const [name, args] of cases) {
     const actualArgs = name === "media_submit" || name === "workflow_run" ? { ...args, requestId: "fresh" } : args;
-    if (name === "media_submit" || name === "workflow_run") continue; // exercised with fresh fixture below
+    if (name === "media_submit" || name === "workflow_run" || name === "media_action") continue; // exercised with fresh fixture below
     const result = await call(client, name, actualArgs);
     assert.equal(result.isError, undefined, `${name}: ${content(result)}`);
     assert.equal(typeof result.structuredContent, "object");
@@ -233,7 +251,7 @@ test("offline catalog is used only for unreachable resolution or descriptor netw
   const disconnected = await connect(async () => { throw Object.assign(new Error("offline"), { code: "SERVER_UNREACHABLE" }); });
   assert.deepEqual((await disconnected.listTools()).tools.map((tool) => tool.name), buildMediaToolDescriptors([]).map((tool) => tool.name));
   const fake = await fixture(); fake.setNetworkFailure(); const network = await connect(async () => fake.base);
-  assert.equal((await network.listTools()).tools.length, 14);
+  assert.equal((await network.listTools()).tools.length, 18);
   const denied = await fixture(); denied.setFailure("/api/media/tools", 401); const client = await connect(async () => denied.base);
   await assert.rejects(client.listTools());
   const redirect = await fixture(); redirect.setRedirect(); const redirected = await connect(async () => redirect.base);
@@ -402,7 +420,7 @@ test("offline descriptors revalidate online workflow schema before uploading", a
     if (offline) throw Object.assign(new Error("offline"), { code: "SERVER_UNREACHABLE" });
     return fake.base;
   });
-  assert.equal((await client.listTools()).tools.length, 14); offline = false;
+  assert.equal((await client.listTools()).tools.length, 18); offline = false;
   const root = await mkdtemp(join(tmpdir(), "ima2-mcp-offline-")); closeAll.push(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const path = join(root, "source.png"); await writeFile(path, "fake");
   const invalid = await call(client, "workflow_estimate", { id: workflow.id, values: { video: [{ path, ref: "asset://other" }] } });

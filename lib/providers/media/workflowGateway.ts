@@ -45,13 +45,21 @@ function publisherFor(deps: MediaRunnerDeps, keys: MediaKeySnapshot, fetchImpl: 
 }
 
 export async function createWorkflowGateway(deps: MediaRunnerDeps, extras: GatewayExtras = {}): Promise<WorkflowGateway> {
-  const keys = await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env, deps.mcpConnectionManager);
+  const keys = await MediaKeySnapshot.load(
+    deps.configFile,
+    deps.env ?? process.env,
+    deps.mcpConnectionManager,
+    deps.sessionRuntime?.snapshot(),
+  );
   const fetchImpl = deps.fetch ?? globalThis.fetch;
   return {
     ...publisherFor(deps, keys, fetchImpl),
     catalog(modelId: string): MediaModelSpec | undefined {
       const model = deps.registry.getModel(modelId);
-      return model ? pick(model, keys, undefined)?.spec : undefined;
+      if (!model) return undefined;
+      const chosen = pick(model, keys, undefined);
+      if (chosen && chosen.spec.pricing.length > 0) return chosen.spec;
+      return model.candidates.find((c) => c.spec.pricing.length > 0)?.spec ?? chosen?.spec;
     },
     subscription(route: string): string | undefined {
       return extras.sessionRoutes?.[route]?.label;
@@ -74,6 +82,20 @@ export async function createWorkflowGateway(deps: MediaRunnerDeps, extras: Gatew
       if (!chosen) throw new WorkflowError("MEDIA_ROUTE_UNKNOWN", `${modelId} is not available through ${route}`, { status: 400 });
       if (!keys.hasKey(chosen.adapter)) {
         throw new WorkflowError("MEDIA_KEY_MISSING", `No key saved for ${chosen.adapter.label} (needed for ${modelId})`, { status: 400, category: "auth" });
+      }
+      if (chosen.adapter.credential.sessionProvider) {
+        if (!deps.sessionRuntime) {
+          throw new WorkflowError("MEDIA_SESSION_MISSING", `Sign in to ${chosen.adapter.label} to use ${chosen.adapter.id}`, { status: 400, category: "auth" });
+        }
+        try {
+          const opened = await deps.sessionRuntime.open(chosen.adapter.credential.sessionProvider, AbortSignal.timeout(30_000));
+          return {
+            adapter: chosen.adapter,
+            ctx: { apiKey: opened.apiKey, fetch: opened.fetch ?? fetchImpl, ...(opened.baseUrl ? { baseUrl: opened.baseUrl } : {}) },
+          };
+        } catch {
+          throw new WorkflowError("MEDIA_SESSION_MISSING", `Sign in to ${chosen.adapter.label} to use ${chosen.adapter.id}`, { status: 400, category: "auth" });
+        }
       }
       const cred = keys.resolve(chosen.adapter);
       return {

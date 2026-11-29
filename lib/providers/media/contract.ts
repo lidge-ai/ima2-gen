@@ -23,6 +23,32 @@ export interface MediaMcpConnectionManager {
   ): Promise<Record<string, unknown>>;
 }
 
+export type MediaSessionProvider = "openai-oauth" | "xai-oauth";
+
+export type MediaSessionState = "ready" | "not_logged_in" | "reauth_required";
+
+export interface MediaSessionProviderSnapshot {
+  ready: boolean;
+  state: MediaSessionState;
+  loginCommand?: string;
+}
+
+export interface MediaSessionOpened {
+  apiKey: string;
+  fetch?: typeof fetch;
+  baseUrl?: string;
+  secrets?: readonly string[];
+}
+
+export interface MediaSessionOpenOptions {
+  onSecret?: (secret: string) => void;
+}
+
+export interface MediaSessionRuntime {
+  snapshot(): Readonly<Record<string, MediaSessionProviderSnapshot>>;
+  open(provider: MediaSessionProvider, signal: AbortSignal, options?: MediaSessionOpenOptions): Promise<MediaSessionOpened>;
+}
+
 export type MediaKind = "image" | "video" | "audio";
 
 export type MediaTask =
@@ -180,6 +206,12 @@ export interface MediaCredentialSpec {
    * the route has no entry in /api/keys/*.
    */
   mcpProvider?: string;
+  /**
+   * Signed-in OAuth session provider ("openai-oauth", "xai-oauth"). Authenticates via
+   * MediaSessionRuntime rather than a saved API key: envVars may be empty and the route
+   * has no entry in /api/keys/*.
+   */
+  sessionProvider?: MediaSessionProvider;
 }
 
 export interface MediaAdapterContext {
@@ -272,9 +304,10 @@ export interface MediaProviderAdapter {
   /**
    * "direct" calls the model maker; "aggregator" resells many makers under one key; "local" runs on
    * the user's own machine or server, with no provider price; "mcp" runs through a connected remote
-   * MCP session billed to the user's account credits.
+   * MCP session billed to the user's account credits; "session" runs through a signed-in OAuth
+   * account session (ChatGPT / Grok) billed to the user's account.
    */
-  readonly route: "direct" | "aggregator" | "local" | "mcp";
+  readonly route: "direct" | "aggregator" | "local" | "mcp" | "session";
   readonly errorPrefix: string;
   readonly credential: MediaCredentialSpec;
   /** How inputs must arrive: public URL, base64 in the body, or the adapter's own upload call. */

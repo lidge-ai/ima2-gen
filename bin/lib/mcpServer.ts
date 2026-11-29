@@ -17,7 +17,7 @@ type Options = { resolveBase: () => Promise<string>; version: string; log: (mess
   fetchDescriptors?: (base: string) => Promise<{ tools: MediaToolDescriptor[] }>; signal?: AbortSignal };
 type DescriptorCache = { descriptors: MediaToolDescriptor[]; offline: boolean; expires: number };
 const validator = new AjvJsonSchemaValidator();
-const instructions = "Local ima2 media studio on the user's own provider keys. Read media_catalog and media_estimate before media_submit or workflow_run; those two are billed by the provider. If you cancel after the job was submitted, it keeps running; check media_job_status with your requestId.";
+const instructions = "Local ima2 media studio on the user's own provider keys, OAuth sessions (openai-oauth, xai-oauth), and connected MCP providers (Runway, Higgsfield). Inspect MCP sessions with media_mcp_status / media_mcp_connect and Runway/Higgsfield native actions with media_actions / media_action. Read media_catalog and media_estimate before media_submit, workflow_run, or billed media_action; those are billed by the provider or account credits. If you cancel after the job was submitted, it keeps running; check media_job_status with your requestId.";
 
 function codeOf(error: unknown): unknown { return (error as { code?: unknown } | null)?.code; }
 function validate(schema: object, value: unknown): void {

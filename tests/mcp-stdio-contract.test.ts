@@ -111,7 +111,7 @@ async function initialize(peer: ReturnType<typeof rawPeer>) {
 async function listRaw(peer: ReturnType<typeof rawPeer>) {
   peer.send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
   const reply = await peer.response(2);
-  assert.equal(reply.result.tools.length, 14);
+  assert.equal(reply.result.tools.length, 18);
   assert.deepEqual(reply.result.tools.map((tool: { name: string }) => tool.name), descriptors.map((tool) => tool.name));
 }
 
@@ -130,7 +130,7 @@ test("SDK client lists tools and calls media_catalog over stdio", { timeout: 200
     await deadline((async () => {
       await client.connect(transport);
       const result = await client.listTools();
-      assert.equal(result.tools.length, 14);
+      assert.equal(result.tools.length, 18);
       assert.deepEqual(result.tools.map((tool) => tool.name), descriptors.map((tool) => tool.name));
       const response = await client.callTool({ name: "media_catalog", arguments: {} });
       assert.notEqual(response.isError, true, JSON.stringify(response));

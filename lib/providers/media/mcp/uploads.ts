@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import {
   importUrlToHiggsfield,
   uploadBufferToHiggsfield,
@@ -6,6 +7,7 @@ import {
 import { uploadBufferToRunway } from "../../../mcp/adapters/runwayUpload.js";
 import { assertPublicHttps } from "../../../mcp/downloadMediaResult.js";
 import type { MediaAdapterContext, MediaInput } from "../contract.js";
+import { probeMp4 } from "../mp4Probe.js";
 import { McpAdapterError, requireConnectedMcp, validateOutputUrl, type AssertPublicTarget } from "./shared.js";
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
@@ -13,10 +15,82 @@ const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 export const HIGGSFIELD_MEDIA_PREFIX = "higgsfield-media://";
 export type { HiggsfieldMediaType };
 
-export function parseHiggsfieldMediaId(url: string): string | null {
+export interface ParsedHiggsfieldMediaRef {
+  mediaId: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}
+
+function parsePositiveInt(raw: string | null): number | undefined {
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
+function parsePositiveFloat(raw: string | null): number | undefined {
+  if (!raw || !/^\d+(?:\.\d+)?$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+export function parseHiggsfieldMediaRef(url: string): ParsedHiggsfieldMediaRef | null {
   if (!url.startsWith(HIGGSFIELD_MEDIA_PREFIX)) return null;
-  const id = url.slice(HIGGSFIELD_MEDIA_PREFIX.length).trim();
-  return id.length > 0 ? id : null;
+  const rest = url.slice(HIGGSFIELD_MEDIA_PREFIX.length);
+  const qIndex = rest.indexOf("?");
+  const mediaId = (qIndex === -1 ? rest : rest.slice(0, qIndex)).trim();
+  if (!mediaId) return null;
+  if (qIndex === -1) return { mediaId };
+  const params = new URLSearchParams(rest.slice(qIndex + 1));
+  const width = parsePositiveInt(params.get("w"));
+  const height = parsePositiveInt(params.get("h"));
+  const durationSec = parsePositiveFloat(params.get("d"));
+  return {
+    mediaId,
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(durationSec !== undefined ? { durationSec } : {}),
+  };
+}
+
+export function parseHiggsfieldMediaId(url: string): string | null {
+  return parseHiggsfieldMediaRef(url)?.mediaId ?? null;
+}
+
+async function probeHiggsfieldInputMetadata(
+  bytes: Uint8Array,
+  mimeType: string,
+): Promise<{ width?: number; height?: number; durationSec?: number }> {
+  const lower = mimeType.toLowerCase();
+  if (lower.startsWith("image/")) {
+    try {
+      const meta = await sharp(bytes).metadata();
+      const w = meta.width;
+      const h = meta.height;
+      if (typeof w === "number" && Number.isInteger(w) && w > 0 && typeof h === "number" && Number.isInteger(h) && h > 0) {
+        return { width: w, height: h };
+      }
+    } catch {
+      return {};
+    }
+    return {};
+  }
+  if (lower.startsWith("video/")) {
+    try {
+      const probed = probeMp4(bytes);
+      const w = Math.round(probed.width);
+      const h = Math.round(probed.height);
+      const d = Number.isFinite(probed.durationSec) && probed.durationSec > 0
+        ? Math.round(probed.durationSec * 1000) / 1000
+        : undefined;
+      if (Number.isInteger(w) && w > 0 && Number.isInteger(h) && h > 0) {
+        return { width: w, height: h, ...(d !== undefined ? { durationSec: d } : {}) };
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
 }
 
 export function higgsfieldMediaTypeFor(mimeType: string): HiggsfieldMediaType {
@@ -129,7 +203,15 @@ export async function uploadHiggsfieldInput(
       signal: ctx.signal,
       assertTarget: validatedTarget(assertTarget),
     });
-    return { url: `${HIGGSFIELD_MEDIA_PREFIX}${mediaId}` };
+    const probed = await probeHiggsfieldInputMetadata(bytes, input.mimeType);
+    const qs = new URLSearchParams();
+    if (probed.width !== undefined && probed.height !== undefined) {
+      qs.set("w", String(probed.width));
+      qs.set("h", String(probed.height));
+      if (probed.durationSec !== undefined) qs.set("d", String(probed.durationSec));
+    }
+    const query = qs.toString();
+    return { url: query ? `${HIGGSFIELD_MEDIA_PREFIX}${mediaId}?${query}` : `${HIGGSFIELD_MEDIA_PREFIX}${mediaId}` };
   } catch (error) {
     mapUploadError(error);
   }

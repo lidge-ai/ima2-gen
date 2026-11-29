@@ -88,6 +88,7 @@ test("a quote multiplies the applicable row by the clip length, and says when it
   // A local route has no price to be missing: the server answers "local" and the screen keeps it, never "no published price".
   assert.deepEqual(quoteFromEstimate({ quote: { state: "local" }, route: "local", usd: 0 }), { state: "local" });
   assert.deepEqual(quoteFromEstimate({ quote: { state: "account" }, route: "mcp", usd: null }), { state: "account" });
+  assert.deepEqual(quoteFromEstimate({ quote: { state: "account" }, route: "session", usd: null }), { state: "account" });
   assert.deepEqual(quoteFromEstimate({ quote: { state: "something-newer" } }), { state: "unknown" }, "a state this screen does not know is shown as unknown, not guessed");
   assert.deepEqual(quoteFor({ pricing }, { ...selection, task: "image-to-video" }), { state: "unknown" });
   assert.deepEqual(quoteFor({ pricing: [row(0.134, "text-to-video: starting price")] }, selection).state, "from");
