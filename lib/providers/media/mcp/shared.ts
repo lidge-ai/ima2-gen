@@ -95,36 +95,36 @@ function classifyMessage(prefix: string, message: string, status: number | undef
   const lower = message.toLowerCase();
   const withStatus = (fallback: number) => ({ status: status ?? fallback });
   if (status === 401 || status === 403 || /\bmcp_(?:not_connected|provider_disabled|shutting_down|auth_)\b|unauthoriz|unauthenticated|forbidden|\b401\b|\b403\b/.test(lower)) {
-    return { code: `${prefix}_AUTH`, message, ...withStatus(401), retryable: false, category: "auth" };
+    return { code: prefix + "_AUTH", message, ...withStatus(401), retryable: false, category: "auth" };
   }
   if (status === 429 || /\b429\b|rate[ -]?limit|too many requests|throttl/.test(lower)) {
-    return { code: `${prefix}_RATE_LIMIT`, message, ...withStatus(429), retryable: true, category: "rate-limit" };
+    return { code: prefix + "_RATE_LIMIT", message, ...withStatus(429), retryable: true, category: "rate-limit" };
   }
   if (status === 402 || /\b402\b|quota|credit|insufficient|balance|billing|payment/.test(lower)) {
-    return { code: `${prefix}_QUOTA`, message, ...withStatus(402), retryable: false, category: "quota" };
+    return { code: prefix + "_QUOTA", message, ...withStatus(402), retryable: false, category: "quota" };
   }
   if (status === 422 || /\b422\b|nsfw|moderation|safety|policy|ip_detected|content.?filter/.test(lower)) {
-    return { code: `${prefix}_MODERATION`, message, ...withStatus(422), retryable: false, category: "moderation" };
+    return { code: prefix + "_MODERATION", message, ...withStatus(422), retryable: false, category: "moderation" };
   }
   if (status === 408 || status === 504 || /timeout|timed out|etimedout|aborterror/.test(lower)) {
-    return { code: `${prefix}_TIMEOUT`, message, ...withStatus(504), retryable: true, category: "timeout" };
+    return { code: prefix + "_TIMEOUT", message, ...withStatus(504), retryable: true, category: "timeout" };
   }
   if (status === 404 || /\b404\b|not found|mcp_provider_unknown/.test(lower)) {
-    return { code: `${prefix}_NOT_FOUND`, message, ...withStatus(404), retryable: false, category: "not-found" };
+    return { code: prefix + "_NOT_FOUND", message, ...withStatus(404), retryable: false, category: "not-found" };
   }
   if (status === 400 || /mcp_(?:model_unsupported|parameter_unsupported|parameter_invalid|input_role_unsupported|end_frame_requires_start|request_invalid|upload_empty|upload_too_large|download_insecure|download_private_ip)|invalid|bad request/.test(lower)) {
-    return { code: `${prefix}_INVALID_REQUEST`, message, ...withStatus(400), retryable: false, category: "invalid-request" };
+    return { code: prefix + "_INVALID_REQUEST", message, ...withStatus(400), retryable: false, category: "invalid-request" };
   }
   if ((status !== undefined && status >= 500) || /econnreset|econnrefused|mcp_tool_error|mcp_upload_|mcp_import_url_/.test(lower)) {
-    return { code: `${prefix}_UPSTREAM`, message, ...(status !== undefined ? { status } : {}), retryable: status !== undefined ? status >= 500 : true, category: "upstream" };
+    return { code: prefix + "_UPSTREAM", message, ...(status !== undefined ? { status } : {}), retryable: status !== undefined ? status >= 500 : true, category: "upstream" };
   }
-  return { code: `${prefix}_UNKNOWN`, message, ...(status !== undefined ? { status } : {}), retryable: false, category: "unknown" };
+  return { code: prefix + "_UNKNOWN", message, ...(status !== undefined ? { status } : {}), retryable: false, category: "unknown" };
 }
 
 export function normalizeMcpMediaError(error: unknown, errorPrefix: string): MediaProviderError {
   if (error instanceof McpAdapterError) {
     return {
-      code: `${errorPrefix}_${error.reason}`,
+      code: errorPrefix + "_" + error.reason,
       message: error.message,
       retryable: error.retryable,
       category: error.category,
@@ -134,7 +134,7 @@ export function normalizeMcpMediaError(error: unknown, errorPrefix: string): Med
   }
   const message = errorMessage(error);
   if (error instanceof TypeError) {
-    return { code: `${errorPrefix}_NETWORK`, message, retryable: true, category: "upstream" };
+    return { code: errorPrefix + "_NETWORK", message, retryable: true, category: "upstream" };
   }
   return classifyMessage(errorPrefix, message, errorStatus(error));
 }
@@ -184,7 +184,7 @@ export async function toMcpPollState(
   if (poll.outputUrls.length === 0) {
     return {
       status: "failed",
-      error: { code: `${errorPrefix}_NO_OUTPUT`, message: "MCP task succeeded without an output URL", retryable: false, category: "upstream" },
+      error: { code: errorPrefix + "_NO_OUTPUT", message: "MCP task succeeded without an output URL", retryable: false, category: "upstream" },
     };
   }
   const outputs: MediaOutput[] = [];

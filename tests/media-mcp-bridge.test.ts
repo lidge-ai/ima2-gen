@@ -211,7 +211,7 @@ test("runway-mcp uploads bytes, submits video, polls through completion, and dis
     assert.equal(discoveredCall.args.model, "gen-5-preview");
   } finally {
     clearModelsCatalogCache();
-    await rm(snapshotDir, { recursive: true, force: true });
+    await rm(snapshotDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

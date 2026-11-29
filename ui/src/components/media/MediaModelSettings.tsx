@@ -53,11 +53,11 @@ function autoReason(model: MediaModel, task: string, resolved: ResolvedRoute, t:
 
 function RouteFacts({ route, kind }: { route: MediaRoute; kind: MediaModel["kind"] }) {
   const { t } = useI18n();
-  const statusKey = route.keyless
-    ? "mediaPicker.keyNotNeeded"
+  const statusText = route.keyless
+    ? t("mediaPicker.keyNotNeeded")
     : route.route === "mcp"
-      ? (route.hasKey ? "mediaPicker.mcpConnected" : "mediaPicker.mcpConnectNeeded")
-      : (route.hasKey ? "mediaPicker.keyReady" : "mediaPicker.routeKeyNeeded");
+      ? (route.hasKey ? t("mediaPicker.mcpConnected") : t("mediaPicker.mcpConnectNeeded"))
+      : (route.hasKey ? t("mediaPicker.keyReady") : t("mediaPicker.routeKeyNeeded"));
   const priceText = route.route === "local"
     ? t("mediaPicker.localFree")
     : route.route === "mcp"
@@ -66,7 +66,7 @@ function RouteFacts({ route, kind }: { route: MediaRoute; kind: MediaModel["kind
   return (
     <span className="media-route__main">
       <span className="media-route__name">{route.label}
-        <span className={"media-route__key" + (route.hasKey ? " media-route__key--ready" : "")}>{t(statusKey)}</span></span>
+        <span className={"media-route__key" + (route.hasKey ? " media-route__key--ready" : "")}>{statusText}</span></span>
       <small>{t(`mediaPicker.${route.route}`)} · {priceText}</small>
     </span>
   );
