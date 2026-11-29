@@ -43,7 +43,7 @@ test("accepts only advertised values and picks the mark before primary", () => {
 // ── Classic picker: tasks, routes, model list, selection (L11) ──
 const { inferTask, inputLimits, inputProblem, inputRoles, modelTasks, routeTasks } = await import("../ui/src/lib/mediaTasks.js");
 const { autoRoute, candidateRoutes, lowestPrice, resolveRoute } = await import("../ui/src/lib/mediaRoutes.js");
-const { filterModels, groupModels, modelFacts, offeredFeatures, resolutionRank, sortModels, suggestModels, unsupportedModels } = await import("../ui/src/lib/mediaModelList.js");
+const { filterModels, groupModels, isMcpOnlyModel, modelFacts, offeredFeatures, resolutionRank, sortModels, suggestModels, unsupportedModels } = await import("../ui/src/lib/mediaModelList.js");
 const { defaultDuration, defaultResolution, parseSeed, reconcileSelection } = await import("../ui/src/lib/mediaSelection.js");
 const { parseMediaSelection } = await import("../ui/src/lib/mediaSelectionStore.js");
 
@@ -371,4 +371,21 @@ test("a maker without a logo entry is still named like a name, not shown as its 
   assert.equal(makerName({ vendor: "alibaba", logo: null }), "Alibaba");
   assert.equal(makerName({ vendor: "black-forest-labs", logo: null }), "Black Forest Labs");
   assert.equal(makerName({ vendor: "bytedance", logo: { id: "bytedance", name: "ByteDance", urls: {}, source: null } }), "ByteDance");
+});
+
+test("an MCP route resolves by connection state and is identified as MCP-only when no non-MCP route runs", () => {
+  const disconnectedMcp = route("runway-mcp", { route: "mcp", mcpProvider: "runway", hasKey: false });
+  const connectedMcp = { ...disconnectedMcp, hasKey: true };
+  const mcpOnlyModel = model("runway/gen-4.5", [disconnectedMcp]);
+  assert.deepEqual(resolveRoute(mcpOnlyModel, { routeMode: "auto", task: "text-to-video" }), { route: disconnectedMcp, state: "needs-key" });
+  assert.equal(isMcpOnlyModel(mcpOnlyModel, "text-to-video"), true);
+  assert.equal(modelFacts(mcpOnlyModel, "text-to-video").runnable, false);
+
+  const readyModel = model("runway/gen-4.5", [connectedMcp]);
+  assert.deepEqual(resolveRoute(readyModel, { routeMode: "auto", task: "text-to-video" }), { route: connectedMcp, state: "auto" });
+  assert.equal(isMcpOnlyModel(readyModel, "text-to-video"), true);
+  assert.equal(modelFacts(readyModel, "text-to-video").runnable, true);
+
+  const mixedModel = model("runway/gen-4.5", [connectedMcp, route("fal", { hasKey: true, pricing: [price(0.1)] })]);
+  assert.equal(isMcpOnlyModel(mixedModel, "text-to-video"), false);
 });

@@ -1,7 +1,15 @@
 import { readFile } from "node:fs/promises";
-import type { MediaCredentialSpec, MediaProviderAdapter } from "./contract.js";
+import { listProviders } from "../../mcp/providerRegistry.js";
+import type { McpConnectionState } from "../../mcp/types.js";
+import type { MediaCredentialSpec, MediaMcpConnectionManager, MediaProviderAdapter } from "./contract.js";
 
 export type MediaKeySource = "env" | "config" | "none";
+
+export interface McpProviderStateSnapshot {
+  state: McpConnectionState;
+  executable: boolean;
+  lockReason?: string;
+}
 
 export interface ResolvedMediaCredential {
   apiKey: string | undefined;
@@ -16,11 +24,17 @@ export interface ResolvedMediaCredential {
   hasSecretExtra: boolean;
   /** The route needs no key (MediaCredentialSpec.keyless). */
   keyless: boolean;
+  /** Live connected & executable MCP session backing this adapter. */
+  mcpConnected?: boolean;
+  mcpState?: McpConnectionState;
+  mcpExecutable?: boolean;
+  mcpLockReason?: string;
 }
 
 export interface MediaKeyLookup {
   env: Readonly<Record<string, string | undefined>>;
   fileConfig: Readonly<Record<string, unknown>>;
+  mcpProviders?: Readonly<Record<string, McpProviderStateSnapshot>>;
 }
 
 /** Legacy vocabularies keep the key names the server already reads (routes/keys.ts). */
@@ -55,8 +69,53 @@ function resolveApiKey(spec: MediaCredentialSpec, lookup: MediaKeyLookup): { api
   return fromFile ? { apiKey: fromFile, source: "config" } : { source: "none" };
 }
 
+function snapshotMcpProvider(providerId: string, mcpManager?: MediaMcpConnectionManager): McpProviderStateSnapshot {
+  const descriptor = listProviders([providerId]).find((entry) => entry.id === providerId);
+  const executable = descriptor?.executable === true;
+  let state: McpConnectionState = "disconnected";
+  if (mcpManager) {
+    try {
+      state = mcpManager.status(providerId).state;
+    } catch {
+      state = "disconnected";
+    }
+  }
+  return {
+    state,
+    executable,
+    ...(descriptor?.lockReason ? { lockReason: descriptor.lockReason } : {}),
+  };
+}
+
+function loadMcpSnapshots(mcpManager?: MediaMcpConnectionManager): Record<string, McpProviderStateSnapshot> {
+  const out: Record<string, McpProviderStateSnapshot> = {};
+  for (const descriptor of listProviders([])) {
+    out[descriptor.id] = snapshotMcpProvider(descriptor.id, mcpManager);
+  }
+  return out;
+}
+
+function resolveMcpCredential(providerId: string, lookup: MediaKeyLookup): ResolvedMediaCredential {
+  const snap = lookup.mcpProviders?.[providerId] ?? snapshotMcpProvider(providerId);
+  return {
+    apiKey: undefined,
+    source: "none",
+    extra: {},
+    extraSources: {},
+    missingExtra: [],
+    secrets: [],
+    hasSecretExtra: false,
+    keyless: false,
+    mcpConnected: snap.state === "connected" && snap.executable,
+    mcpState: snap.state,
+    mcpExecutable: snap.executable,
+    ...(snap.lockReason ? { mcpLockReason: snap.lockReason } : {}),
+  };
+}
+
 /** env first, then config.json; extra fields from their own env var, then config.mediaKeyExtras. */
 export function resolveMediaCredential(spec: MediaCredentialSpec, lookup: MediaKeyLookup): ResolvedMediaCredential {
+  if (spec.mcpProvider) return resolveMcpCredential(spec.mcpProvider, lookup);
   const key = resolveApiKey(spec, lookup);
   const stored = storedExtras(lookup.fileConfig, spec.keyVocabulary);
   const extra: Record<string, string> = {};
@@ -82,30 +141,39 @@ export function resolveMediaCredential(spec: MediaCredentialSpec, lookup: MediaK
  * Usable when the main key or any secret extra field is set (L2: Kling's newer API key and
  * Tencent's SecretId/SecretKey are extras), and no required extra is missing. The adapter
  * reports a credential its chosen endpoint still lacks as its own auth error.
- * A keyless route is always usable here: it has nothing to be missing.
+ * A keyless route or a live connected executable MCP session is also usable.
  */
 export function credentialReady(resolved: ResolvedMediaCredential): boolean {
   if (resolved.keyless) return true;
+  if (resolved.mcpConnected) return resolved.missingExtra.length === 0;
   return (Boolean(resolved.apiKey) || resolved.hasSecretExtra) && resolved.missingExtra.length === 0;
 }
 
-/** One key-store entry per vocabulary; the first registered adapter defines it. Keyless routes have no entry. */
+/** One key-store entry per vocabulary; the first registered adapter defines it. Keyless and MCP routes have no entry. */
 export function mediaKeyVocabularies(adapters: readonly MediaProviderAdapter[]): Map<string, MediaProviderAdapter> {
   const out = new Map<string, MediaProviderAdapter>();
   for (const adapter of adapters) {
-    if (adapter.credential.keyless) continue;
+    if (adapter.credential.keyless || Boolean(adapter.credential.mcpProvider)) continue;
     if (!out.has(adapter.credential.keyVocabulary)) out.set(adapter.credential.keyVocabulary, adapter);
   }
   return out;
 }
 
-/** Resolves credentials for many adapters against one env + config snapshot. */
+/** Resolves credentials for many adapters against one env + config + MCP snapshot. */
 export class MediaKeySnapshot {
   private readonly cache = new Map<string, ResolvedMediaCredential>();
   constructor(private readonly lookup: MediaKeyLookup) {}
 
-  static async load(configFile: string, env: Readonly<Record<string, string | undefined>> = process.env): Promise<MediaKeySnapshot> {
-    return new MediaKeySnapshot({ env, fileConfig: await readConfigFileSafe(configFile) });
+  static async load(
+    configFile: string,
+    env: Readonly<Record<string, string | undefined>> = process.env,
+    mcpManager?: MediaMcpConnectionManager,
+  ): Promise<MediaKeySnapshot> {
+    return new MediaKeySnapshot({
+      env,
+      fileConfig: await readConfigFileSafe(configFile),
+      mcpProviders: loadMcpSnapshots(mcpManager),
+    });
   }
 
   resolve(adapter: MediaProviderAdapter): ResolvedMediaCredential {

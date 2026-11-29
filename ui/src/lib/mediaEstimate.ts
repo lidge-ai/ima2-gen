@@ -16,10 +16,12 @@ export type MediaQuote =
   | { state: "unpriced" }
   /** The route runs on the user's own machine: there is no provider price to quote. */
   | { state: "local" }
+  /** Billed to the user's connected MCP account credits. */
+  | { state: "account" }
   | { state: "unknown" }
   | { state: "pending" };
 
-const STATES: readonly string[] = ["exact", "from", "range", "usage", "unpriced", "unknown", "local"];
+const STATES: readonly string[] = ["exact", "from", "range", "usage", "unpriced", "unknown", "local", "account"];
 
 /** The quote in a POST /api/media/estimate answer; "unknown" when the answer carries none. */
 export function quoteFromEstimate(answer: unknown): MediaQuote {

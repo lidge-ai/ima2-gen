@@ -34,6 +34,7 @@ const expectedIds = [
   "tripo",
   "meshy",
   "higgsfield",
+  "runway",
   "byteplus",
   "fal",
   "replicate",

@@ -45,7 +45,7 @@ function publisherFor(deps: MediaRunnerDeps, keys: MediaKeySnapshot, fetchImpl: 
 }
 
 export async function createWorkflowGateway(deps: MediaRunnerDeps, extras: GatewayExtras = {}): Promise<WorkflowGateway> {
-  const keys = await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env);
+  const keys = await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env, deps.mcpConnectionManager);
   const fetchImpl = deps.fetch ?? globalThis.fetch;
   return {
     ...publisherFor(deps, keys, fetchImpl),
@@ -76,7 +76,15 @@ export async function createWorkflowGateway(deps: MediaRunnerDeps, extras: Gatew
         throw new WorkflowError("MEDIA_KEY_MISSING", `No key saved for ${chosen.adapter.label} (needed for ${modelId})`, { status: 400, category: "auth" });
       }
       const cred = keys.resolve(chosen.adapter);
-      return { adapter: chosen.adapter, ctx: { apiKey: cred.apiKey ?? "", extra: cred.extra, fetch: fetchImpl } };
+      return {
+        adapter: chosen.adapter,
+        ctx: {
+          apiKey: cred.apiKey ?? "",
+          extra: cred.extra,
+          fetch: fetchImpl,
+          ...(deps.mcpConnectionManager ? { mcpConnectionManager: deps.mcpConnectionManager } : {}),
+        },
+      };
     },
     fetch: fetchImpl,
     ...(extras.planText ? { planText: extras.planText } : {}),

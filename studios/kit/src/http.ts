@@ -53,6 +53,7 @@ export class Http {
       headers?: Record<string, string>;
       signal?: AbortSignal;
       query?: Record<string, string | number | boolean | undefined>;
+      acceptStatus?: (status: number, body: unknown) => boolean;
     } = {},
   ): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json", ...this.headers, ...init.headers };
@@ -71,7 +72,9 @@ export class Http {
     if (response.status === 204) return undefined as T;
     const text = await response.text();
     const parsed: unknown = text ? safeJson(text) : undefined;
-    if (!response.ok) throw new StudioApiError(response.status, errorBody(parsed, response));
+    if (!response.ok && !init.acceptStatus?.(response.status, parsed)) {
+      throw new StudioApiError(response.status, errorBody(parsed, response));
+    }
     return parsed as T;
   }
 }

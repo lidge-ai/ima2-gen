@@ -8,7 +8,7 @@ import type { MediaJobBody } from "./validate.js";
 export interface MediaEstimate {
   model: string;
   adapter: string;
-  route: "direct" | "aggregator" | "local";
+  route: "direct" | "aggregator" | "local" | "mcp";
   hasKey: boolean;
   unit: "image" | "second" | "request";
   /** One image and the route's default clip length are assumed when the request names neither. */
@@ -16,8 +16,8 @@ export interface MediaEstimate {
   /** Set when one published price applies; null for a range, a usage-billed price or no price. */
   usd: number | null;
   prices: readonly MediaPrice[];
-  /** The same answer in full: exact, from, range (min and max), usage, unpriced or unknown. Every client shows this. */
-  quote: MediaQuote<MediaPrice> | LocalQuote;
+  /** The same answer in full: exact, from, range (min and max), usage, unpriced, unknown, local or account. */
+  quote: MediaQuote<MediaPrice> | LocalQuote | AccountQuote;
   note?: string;
   /** Present on a "local" route: there is no provider price, only time on the user's own machine. */
   local?: MediaLocalEstimate;
@@ -25,6 +25,9 @@ export interface MediaEstimate {
 
 /** A "local" route has no provider price: the answer is time on the user's own machine (see local). */
 export type LocalQuote = { state: "local" };
+
+/** An "mcp" route runs on the user's connected remote MCP account credits rather than a per-USD key price. */
+export type AccountQuote = { state: "account" };
 
 type Unit = MediaEstimate["unit"];
 
@@ -61,6 +64,20 @@ export function estimateMediaJob(registry: MediaRegistry, keys: MediaKeySnapshot
     return { model: spec.id, adapter: adapter.id, route: "local", hasKey: true, unit: "request", quantity: 1,
       usd: local.mayBill ? null : 0, prices: [], quote: { state: "local" }, local,
       note: local.mayBill ? "runs locally, but this workflow may be charged by a paid node; ima2 cannot price it" : "runs locally; no provider charge" };
+  }
+  if (adapter.route === "mcp") {
+    return {
+      model: spec.id,
+      adapter: adapter.id,
+      route: "mcp",
+      hasKey: keys.hasKey(adapter),
+      unit: "request",
+      quantity: 1,
+      usd: null,
+      prices: [],
+      quote: { state: "account" },
+      note: "Billed to your connected account credits",
+    };
   }
   const unit = quoteUnit(spec.kind, spec.pricing);
   const durationSec = body.durationSec ?? (spec.kind === "image" ? undefined : defaultDuration(spec.params.durationsSec));

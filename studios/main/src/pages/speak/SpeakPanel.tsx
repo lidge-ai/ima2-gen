@@ -3,7 +3,7 @@ import { messages, useT } from "../../i18n.ts";
 import { navigate } from "../../router.ts";
 import { KeyNotice } from "../../ui/KeyNotice.tsx";
 import { ModelPicker } from "../../ui/ModelPicker.tsx";
-import { routeName, routePrice } from "../../ui/format.ts";
+import { mcpRouteMeta, routeKindLabel, routeName, routePrice } from "../../ui/format.ts";
 import { SettingTile } from "../../ui/SettingTile.tsx";
 import { UploadSlot } from "../../ui/UploadSlot.tsx";
 import { VideoModeTabs } from "../create/VideoModeTabs.tsx";
@@ -128,7 +128,11 @@ function RouteTile({ speak }: { speak: Speak }) {
     value: route.providerId,
     label: routeName(route),
     // A route on the user's own machine has no price and no key to be missing.
-    meta: route.route === "local" ? t("local") : [t(route.route), price(route), ...(route.keyConfigured ? [] : [t("noKey")])].join(" · "),
+    meta: route.route === "local"
+      ? routeKindLabel("local")
+      : route.route === "mcp"
+        ? mcpRouteMeta(route)
+        : [routeKindLabel(route.route), route.keyConfigured ? price(route) : t("noKey")].join(" · "),
   }));
   return <SettingTile caption={t("route")} value={state.provider} options={[{ value: "", label: t("automatic") }, ...options]} onChange={speak.pickRoute} />;
 }
@@ -160,7 +164,7 @@ function Settings({ form, speak }: { form: TaskForm; speak: Speak }) {
  */
 function costText(speak: Speak, t: (key: keyof typeof M.en, vars?: Record<string, string | number>) => string): string {
   const { cost } = speak;
-  if (cost.kind === "local") return cost.text;
+  if (cost.kind === "local" || cost.kind === "account") return cost.text;
   if (!speak.priced || speak.priced.pricing.length === 0) return t("unpriced");
   if (speak.billed !== null) return cost.kind === "figure" ? t("estimate", { cost: cost.text, seconds: speak.billed }) : cost.text;
   const billed = (speak.form?.inputs ?? []).filter((need) => need.billedLength);

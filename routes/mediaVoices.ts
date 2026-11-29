@@ -25,9 +25,14 @@ export function registerMediaVoiceRoutes(app: Express, ctxRaw: RouteRuntimeConte
       const adapter = deps.registry.listAdapters().find((candidate) => candidate.id === provider);
       const list = adapter?.listVoices?.bind(adapter);
       if (!adapter || !list) throw new MediaJobError("MEDIA_VOICES_UNSUPPORTED", provider + " has no voice list", { status: 404, category: "not-found" });
-      const credential = (await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env)).resolve(adapter);
+      const credential = (await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env, deps.mcpConnectionManager)).resolve(adapter);
       if (!credentialReady(credential) || !credential.apiKey) throw new MediaJobError("MEDIA_KEY_MISSING", "Save a key for " + adapter.label + " to list its voices", { category: "auth" });
-      const actx: MediaAdapterContext = { apiKey: credential.apiKey, extra: credential.extra, fetch: deps.fetch ?? globalThis.fetch };
+      const actx: MediaAdapterContext = {
+        apiKey: credential.apiKey,
+        extra: credential.extra,
+        fetch: deps.fetch ?? globalThis.fetch,
+        ...(deps.mcpConnectionManager ? { mcpConnectionManager: deps.mcpConnectionManager } : {}),
+      };
       const result = await cache.get(adapter.id, credential.apiKey, () => list(actx), req.query.refresh === "1" || req.query.refresh === "true")
         .catch((error: unknown) => { throw mediaJobErrorFromProvider(adapter.normalizeError(error)); });
       res.json({ provider: adapter.id, voices: result.voices, fetchedAt: new Date(result.fetchedAt).toISOString(), cached: result.cached });

@@ -4,7 +4,15 @@
 // upstream tool this module may ever call (READONLY_CATALOG_TOOL). Nothing in
 // a request can influence the tool name (audit R1-3). Billing tools stay
 // denied at the adapter layer; this module never touches them.
-import { RUNWAY_MODEL_CATALOG } from "./adapters/runway.js";
+import {
+  clearDiscoveredRunwayModels,
+  registerDiscoveredRunwayModels,
+  resolveRunwayCatalogFromTools,
+} from "./adapters/runway.js";
+import {
+  clearDiscoveredHiggsfieldModels,
+  registerHiggsfieldVideoReferenceModels,
+} from "./adapters/higgsfield.js";
 import {
   isMcpPresetValue,
   type McpModelCapabilities,
@@ -13,6 +21,7 @@ import {
   type McpParameterType,
   type McpPresetValue,
 } from "./modelCapabilities.js";
+import { loadBundledSnapshot, loadEffectiveSnapshot } from "./snapshotStore.js";
 
 export type { McpModelEntry, McpModelCapabilities, McpModelParameter, McpPresetValue } from "./modelCapabilities.js";
 export type McpProviderModels = { image: McpModelEntry[]; video: McpModelEntry[] };
@@ -181,11 +190,19 @@ async function listHiggsfieldKind(
   return entries;
 }
 
-const cache = new Map<string, { at: number; models: McpProviderModels }>();
+const cache = new Map<string, { at: number; models: McpProviderModels; cacheKey: string }>();
 
-/** Test-only: clears the module cache. */
-export function clearModelsCatalogCache(): void {
-  cache.clear();
+/** Clears the cached model catalog for one provider or all providers. */
+export function clearModelsCatalogCache(provider?: string): void {
+  if (provider === undefined) {
+    cache.clear();
+    clearDiscoveredRunwayModels();
+    clearDiscoveredHiggsfieldModels();
+    return;
+  }
+  cache.delete(provider);
+  if (provider === "runway") clearDiscoveredRunwayModels();
+  if (provider === "higgsfield") clearDiscoveredHiggsfieldModels();
 }
 
 function cloneEntries(entries: readonly McpModelEntry[]): McpModelEntry[] {
@@ -203,16 +220,55 @@ function cloneEntries(entries: readonly McpModelEntry[]): McpModelEntry[] {
   }));
 }
 
+function cloneProviderModels(models: McpProviderModels): McpProviderModels {
+  return {
+    image: cloneEntries(models.image),
+    video: cloneEntries(models.video),
+  };
+}
+
+function loadRunwaySnapshotTools(options: {
+  snapshotDir?: string | undefined;
+  packageRoot?: string | undefined;
+}): ReadonlyArray<{ name?: unknown; inputSchema?: unknown }> | undefined {
+  try {
+    if (options.snapshotDir) {
+      return loadEffectiveSnapshot({
+        snapshotDir: options.snapshotDir,
+        packageRoot: options.packageRoot ?? "",
+        provider: "runway",
+      })?.tools;
+    }
+    if (options.packageRoot) {
+      return loadBundledSnapshot(options.packageRoot, "runway")?.tools;
+    }
+  } catch {
+    /* fallback cleanly to static verified catalog */
+  }
+  return undefined;
+}
+
 export async function getProviderModels(
   provider: string,
   callTool: CatalogToolCaller,
-  options: { signal?: AbortSignal | undefined; timeoutMs?: number | undefined } = {},
+  options: {
+    signal?: AbortSignal | undefined;
+    timeoutMs?: number | undefined;
+    snapshotDir?: string | undefined;
+    packageRoot?: string | undefined;
+  } = {},
 ): Promise<McpProviderModels> {
   if (provider === "runway") {
-    return {
-      image: cloneEntries(RUNWAY_MODEL_CATALOG.image),
-      video: cloneEntries(RUNWAY_MODEL_CATALOG.video),
-    };
+    const cacheKey = `${options.snapshotDir ?? ""}|${options.packageRoot ?? ""}`;
+    const cached = cache.get(provider);
+    if (cached && cached.cacheKey === cacheKey && Date.now() - cached.at < CACHE_TTL_MS) {
+      return cloneProviderModels(cached.models);
+    }
+    const tools = loadRunwaySnapshotTools(options);
+    const models = resolveRunwayCatalogFromTools(tools);
+    registerDiscoveredRunwayModels(models);
+    cache.set(provider, { at: Date.now(), models, cacheKey });
+    return cloneProviderModels(models);
   }
   if (provider !== "higgsfield") throw new Error("MCP_PROVIDER_UNKNOWN");
   const cached = cache.get(provider);
@@ -221,7 +277,11 @@ export async function getProviderModels(
     listHiggsfieldKind(callTool, "image", options),
     listHiggsfieldKind(callTool, "video", options),
   ]);
+  const videoRefIds = [...image, ...video]
+    .filter((entry) => entry.capabilities.inputRoles.includes("video_references"))
+    .map((entry) => entry.id);
+  registerHiggsfieldVideoReferenceModels(videoRefIds);
   const models: McpProviderModels = { image, video };
-  cache.set(provider, { at: Date.now(), models }); // successes only; errors threw above
+  cache.set(provider, { at: Date.now(), models, cacheKey: "" }); // successes only; errors threw above
   return models;
 }

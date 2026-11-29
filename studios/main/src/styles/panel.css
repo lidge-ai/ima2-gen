@@ -624,8 +624,17 @@
 .key-entry > .btn {
   justify-self: start;
 }
+.key-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
 .key-entry-ok {
   color: var(--green);
+}
+.key-entry-warn {
+  color: var(--amber);
 }
 .key-entry-error {
   color: #ff9b9b;

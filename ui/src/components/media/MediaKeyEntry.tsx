@@ -4,6 +4,7 @@ import type { MediaAdapter } from "../../lib/mediaCatalog";
 import { loadMediaCatalog } from "../../lib/mediaCatalogStore";
 import { extraFieldLabelKey, keyDraftProblem, keyEntrySupported, keySaveProblem, saveMediaKey, type KeySaveProblem } from "../../lib/mediaKeyEntry";
 import { useAppStore } from "../../store/useAppStore";
+import { MediaMcpEntry } from "./MediaMcpEntry";
 
 /**
  * A provider key, entered where it is needed. The key is checked with the provider before it is
@@ -11,6 +12,13 @@ import { useAppStore } from "../../store/useAppStore";
  * catalog reloads so the route becomes runnable in place.
  */
 export function MediaKeyEntry({ adapter, replacing = false, onDone }: { adapter: MediaAdapter; replacing?: boolean; onDone?: () => void }) {
+  if (adapter.route === "mcp" || adapter.mcpProvider) {
+    return <MediaMcpEntry adapter={adapter} replacing={replacing} onDone={onDone} />;
+  }
+  return <ApiKeyEntry adapter={adapter} replacing={replacing} onDone={onDone} />;
+}
+
+function ApiKeyEntry({ adapter, replacing = false, onDone }: { adapter: MediaAdapter; replacing?: boolean; onDone?: () => void }) {
   const { t } = useI18n();
   const id = useId();
   const showToast = useAppStore((s) => s.showToast);

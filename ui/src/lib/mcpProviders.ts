@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { jsonFetch, jsonGetObservation } from "./api-core";
+import { fetchApi, jsonFetch, jsonGetObservation } from "./api-core";
 import { armStreamTimeout, subscribe, whenConnected } from "./eventChannel";
 import { parseSseErrorPayload } from "./sseStreamError";
 
@@ -98,21 +98,65 @@ export function getConnectedMcpProvider(id: string): McpProviderRecord | null {
   return providerCache.find((provider) => provider.id === id && provider.status.state === "connected") ?? null;
 }
 
+function isMcpStatusPayload(body: unknown): body is McpStatusResponse {
+  const status = (body as { status?: { state?: unknown } } | null)?.status;
+  return Boolean(status && typeof status === "object" && typeof status.state === "string");
+}
+
+async function fetchMcpStatus(url: string, init?: RequestInit): Promise<McpProviderStatus> {
+  const res = await fetchApi(url, init);
+  const data: unknown = await res.json().catch(() => null);
+  if (isMcpStatusPayload(data) && (res.ok || res.status === 409 || res.status === 502 || res.status === 503)) {
+    return data.status;
+  }
+  if (!res.ok) {
+    const body = data as { error?: string | { code?: string; message?: string }; code?: string } | null;
+    const raw = body?.error;
+    const message = typeof raw === "string" ? raw : raw?.message ?? `Request failed: ${res.status}`;
+    const err = new Error(message) as Error & { status?: number; code?: string };
+    err.status = res.status;
+    if (typeof raw === "object" && raw?.code) err.code = raw.code;
+    else if (body?.code) err.code = body.code;
+    throw err;
+  }
+  if (!isMcpStatusPayload(data)) {
+    throw new Error(`Invalid MCP status response: ${res.status}`);
+  }
+  return data.status;
+}
+
+export async function getMcpProviderStatus(
+  id: string,
+  signal?: AbortSignal,
+): Promise<McpProviderStatus> {
+  return fetchMcpStatus(
+    `/api/mcp/providers/${encodeURIComponent(id)}/status`,
+    { signal },
+  );
+}
+
 export async function connectMcpProvider(id: string): Promise<McpProviderStatus> {
   const popup = window.open("about:blank", `ima2_mcp_${id}`);
   try {
-    const response = await jsonFetch<McpStatusResponse>(
+    const status = await fetchMcpStatus(
       `/api/mcp/providers/${encodeURIComponent(id)}/connect`,
       { method: "POST" },
     );
-    const authorizationUrl = response.status.authorizationUrl;
+    const authorizationUrl = status.authorizationUrl;
     if (authorizationUrl) {
-      if (!popup) throw new Error("MCP_POPUP_BLOCKED");
+      if (!/^https:\/\//i.test(authorizationUrl)) {
+        popup?.close();
+        throw new Error("MCP_AUTH_URL_INVALID");
+      }
+      if (!popup || popup.closed) {
+        throw Object.assign(new Error("MCP_POPUP_BLOCKED"), { authorizationUrl });
+      }
+      popup.opener = null;
       popup.location.href = authorizationUrl;
     } else {
       popup?.close();
     }
-    return response.status;
+    return status;
   } catch (error) {
     popup?.close();
     throw error;
@@ -120,11 +164,10 @@ export async function connectMcpProvider(id: string): Promise<McpProviderStatus>
 }
 
 export async function refreshMcpProvider(id: string): Promise<McpProviderStatus> {
-  const response = await jsonFetch<McpStatusResponse>(
+  return fetchMcpStatus(
     `/api/mcp/providers/${encodeURIComponent(id)}/refresh`,
     { method: "POST" },
   );
-  return response.status;
 }
 
 export async function disconnectMcpProvider(id: string): Promise<McpProviderStatus> {

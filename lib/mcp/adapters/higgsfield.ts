@@ -72,7 +72,45 @@ export const HIGGSFIELD_VIDEO_MODELS = [
 
 const DEFAULT_MODEL = { image: "soul_2", video: "cinematic_studio_3_0" } as const;
 const TASK_ID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
-const FORWARDED_PARAM_KEYS = new Set(["resolution", "quality", "count", "use_unlim"]);
+const FORWARDED_PARAM_KEYS = new Set([
+  "resolution",
+  "quality",
+  "count",
+  "use_unlim",
+  "generate_audio",
+  "sound",
+  "genre",
+  "mode",
+  "soul_id",
+  "seed",
+  "slow_motion",
+  "cfg_scale",
+  "preset_id",
+  "multi_shots",
+  "multi_shot_mode",
+  "width",
+  "height",
+]);
+
+/** Video-reference capable model families (e.g. seedance, magi, kling) or
+ *  models explicitly discovered via models_explore with a video role. */
+const VIDEO_REFERENCE_MODEL_PATTERN = /^(seedance|magi|kling)/i;
+const discoveredVideoReferenceModels = new Set<string>();
+
+export function supportsHiggsfieldVideoReference(model: string): boolean {
+  return VIDEO_REFERENCE_MODEL_PATTERN.test(model) || discoveredVideoReferenceModels.has(model);
+}
+
+export function registerHiggsfieldVideoReferenceModels(modelIds: Iterable<string>): void {
+  discoveredVideoReferenceModels.clear();
+  for (const id of modelIds) {
+    if (typeof id === "string" && id.length > 0) discoveredVideoReferenceModels.add(id);
+  }
+}
+
+export function clearDiscoveredHiggsfieldModels(): void {
+  discoveredVideoReferenceModels.clear();
+}
 
 function buildGenerateCall(request: MediaJobRequest): ToolCallPlan {
   const model = request.model ?? DEFAULT_MODEL[request.kind];
@@ -87,16 +125,15 @@ function buildGenerateCall(request: MediaJobRequest): ToolCallPlan {
   if (request.kind === "video" && request.parameters?.duration !== undefined) {
     params.duration = request.parameters.duration;
   }
-  // Provider-declared scalar knobs (models catalog): resolution (nano_banana),
-  // quality (soul), count. Only whitelisted keys are forwarded.
+  // Provider-declared scalar knobs (models_explore): only whitelisted media
+  // generation keys are forwarded; billing/cost keys like get_cost stay out.
   for (const [key, value] of Object.entries(request.parameters ?? {})) {
     if (FORWARDED_PARAM_KEYS.has(key)) params[key] = value;
   }
   // medias[].value must be a provider media_id (local uploads go through
   // media_upload + media_confirm; https inputs through media_import_url).
   // medias[].role must be a provider-declared role name — start_image /
-  // end_image / image. Every media slot in models_explore is type:"image";
-  // no higgsfield model declares a video-input role.
+  // end_image / image / video (gated to video-reference capable models).
   const medias: Array<{ value: string; role: string }> = [];
   if (request.startFrameUrl) {
     medias.push({ value: request.startFrameUrl, role: "start_image" });
@@ -109,9 +146,10 @@ function buildGenerateCall(request: MediaJobRequest): ToolCallPlan {
     medias.push({ value: ref.url, role: "image" });
   }
   if (request.referenceVideoUrl) {
-    // Undeclared roles would either be dropped silently or fail the whole job
-    // provider-side; forward a video role once models_explore declares one.
-    throw new Error(`MCP_INPUT_ROLE_UNSUPPORTED:${model}:video_references`);
+    if (!supportsHiggsfieldVideoReference(model)) {
+      throw new Error(`MCP_INPUT_ROLE_UNSUPPORTED:${model}:video_references`);
+    }
+    medias.push({ value: request.referenceVideoUrl, role: "video" });
   }
   if (medias.length > 0) params.medias = medias;
 
@@ -157,10 +195,11 @@ function parsePoll(result: Record<string, unknown>): MediaTaskPoll {
   const rawStatus = typeof generation?.status === "string" ? generation.status : "";
   const status = normalizeStatus(rawStatus);
 
-  // Output URL: generation.results.rawUrl
+  // Output URL: generation.results.rawUrl (HTTPS only to prevent SSRF via
+  // http://, file://, or internal schemes).
   const outputUrls: string[] = [];
   const genResults = generation?.results as Record<string, unknown> | undefined;
-  if (typeof genResults?.rawUrl === "string" && genResults.rawUrl) {
+  if (typeof genResults?.rawUrl === "string" && /^https:\/\//i.test(genResults.rawUrl)) {
     outputUrls.push(genResults.rawUrl);
   }
   // Fallback: scan text for HTTPS media URLs
