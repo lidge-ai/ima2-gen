@@ -1,10 +1,17 @@
 import type { ParsedArgs } from "../args.js";
 import { confirmDestructiveAction } from "../destructive-confirm.js";
-import { mcpConnect, mcpDisconnect, mcpModels, mcpProviders, mcpRefresh, mcpStatus } from "../mediaApi.js";
+import {
+  addCustomMcpProvider, mcpConnect, mcpDisconnect, mcpModels, mcpProviders, mcpRefresh, mcpStatus,
+  removeCustomMcpProvider,
+} from "../mediaApi.js";
 import { MediaApiError } from "../mediaErrors.js";
 import { out } from "../output.js";
 import { openUrl } from "../platform.js";
-import { numberFlag, type Dict } from "./common.js";
+import { numberFlag, pairs, type Dict } from "./common.js";
+import { assertProviderId, parseModelSpecs } from "./providerCmd.js";
+
+const TRANSPORTS = ["http", "stdio"] as const;
+const AUTH_MODES = ["oauth", "bearer", "none"] as const;
 
 function record(value: unknown): Dict {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Dict : {};
@@ -52,17 +59,84 @@ async function disconnectProvider(base: string, provider: string, args: ParsedAr
   return mcpDisconnect(base, provider);
 }
 
+function buildMcpAddBody(id: string, args: ParsedArgs): { body: Dict; secrets: string[] } {
+  const transport = typeof args.transport === "string" ? args.transport : "";
+  if (!(TRANSPORTS as readonly string[]).includes(transport)) {
+    throw new Error("--transport is required (http or stdio)");
+  }
+  if (transport === "http" && typeof args.endpoint !== "string") {
+    throw new Error("--endpoint is required for --transport http");
+  }
+  if (transport === "stdio" && typeof args.command !== "string") {
+    throw new Error("--command is required for --transport stdio");
+  }
+  const auth = typeof args.auth === "string" ? args.auth : undefined;
+  if (auth && !(AUTH_MODES as readonly string[]).includes(auth)) {
+    throw new Error(`Invalid --auth "${auth}"; expected ${AUTH_MODES.join(", ")}`);
+  }
+  const token = typeof args.token === "string" ? args.token : undefined;
+  const cmdArgs = Array.isArray(args.arg) ? args.arg as string[] : [];
+  const env = pairs(args.env);
+  const models = parseModelSpecs(args.model);
+  const tools: Dict = {
+    ...(typeof args["image-tool"] === "string" ? { image: args["image-tool"] } : {}),
+    ...(typeof args["video-tool"] === "string" ? { video: args["video-tool"] } : {}),
+    ...(typeof args["audio-tool"] === "string" ? { audio: args["audio-tool"] } : {}),
+    ...(typeof args["poll-tool"] === "string" ? { poll: args["poll-tool"] } : {}),
+  };
+  const fields: Dict = {
+    ...(typeof args["job-id-field"] === "string" ? { jobId: args["job-id-field"] } : {}),
+    ...(typeof args["status-field"] === "string" ? { status: args["status-field"] } : {}),
+    ...(typeof args["output-field"] === "string" ? { output: args["output-field"] } : {}),
+  };
+  const body: Dict = {
+    id,
+    transport,
+    ...(typeof args.label === "string" ? { label: args.label } : {}),
+    ...(typeof args.endpoint === "string" ? { endpoint: args.endpoint } : {}),
+    ...(auth ? { auth } : {}),
+    ...(token !== undefined ? { token } : {}),
+    ...(typeof args.command === "string" ? { command: args.command } : {}),
+    ...(cmdArgs.length ? { args: cmdArgs } : {}),
+    ...(Object.keys(env).length ? { env } : {}),
+    ...(args["allow-private-network"] ? { allowPrivateNetwork: true } : {}),
+    ...(Object.keys(tools).length ? { tools } : {}),
+    ...(Object.keys(fields).length ? { fields } : {}),
+    ...(models.length ? { models } : {}),
+  };
+  const secrets = token && !token.startsWith("$") ? [token] : [];
+  return { body, secrets };
+}
+
+async function removeProvider(base: string, provider: string, args: ParsedArgs): Promise<Dict> {
+  if (!args.yes && !process.stdin.isTTY) {
+    throw new MediaApiError("MEDIA_CONFIRM_REQUIRED", "Use --yes in non-interactive mode");
+  }
+  if (!await confirmDestructiveAction(`Remove custom MCP provider ${provider}?`, Boolean(args.yes))) {
+    return { ok: false };
+  }
+  return removeCustomMcpProvider(base, provider);
+}
+
 export async function mcpCommand(base: string, args: ParsedArgs): Promise<unknown> {
   const [, action, provider] = args.positional;
   if (!action || action === "status") {
     return provider ? mcpStatus(base, provider) : mcpProviders(base);
+  }
+  if (action === "add") {
+    const id = assertProviderId(provider, "MCP provider");
+    const { body, secrets } = buildMcpAddBody(id, args);
+    return addCustomMcpProvider(base, body, secrets);
+  }
+  if (action === "remove") {
+    return removeProvider(base, assertProviderId(provider, "MCP provider"), args);
   }
   if (!provider) throw new Error("MCP provider required (e.g. runway, higgsfield)");
   if (action === "connect") return connectProvider(base, provider, args);
   if (action === "refresh") return mcpRefresh(base, provider);
   if (action === "disconnect") return disconnectProvider(base, provider, args);
   if (action === "models") return mcpModels(base, provider);
-  throw new Error("Unknown mcp command; expected status, connect, refresh, disconnect, or models");
+  throw new Error("Unknown mcp command; expected status, connect, refresh, disconnect, models, add, or remove");
 }
 
 export function printMcp(data: Dict): void {

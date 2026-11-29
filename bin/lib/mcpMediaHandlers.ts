@@ -38,6 +38,7 @@ function catalogFilters(args: Dict) {
     ...(typeof args.adapter === "string" ? { adapter: args.adapter } : {}),
     ...(typeof args.keyed === "boolean" ? { keyed: args.keyed } : {}),
     ...(typeof args.maxUsd === "number" ? { maxUsd: args.maxUsd } : {}),
+    ...(typeof args.policy === "string" ? { policy: args.policy } : {}),
   };
 }
 export function projectCompletion(value: Dict): Dict {
@@ -102,10 +103,22 @@ async function mediaAction(base: string, args: Dict, options: HandlerOptions): P
   }
   return { sync: false, action: data.action ?? action, ...projectCompletion(data), ...pick(data, actionExtraFields) };
 }
+async function mediaProviders(base: string): Promise<Dict> {
+  const [providersData, routingPolicy] = await Promise.all([
+    mediaApi.mediaProviders(base),
+    mediaApi.routingPolicy(base),
+  ]);
+  const providers = Array.isArray(providersData.providers)
+    ? (providersData.providers as Dict[]).map(({ apiKey: _apiKey, ...rest }) => rest)
+    : [];
+  return { ...providersData, providers, routingPolicy };
+}
 export async function handleMedia(base: string, name: string, args: Dict, options: HandlerOptions): Promise<Dict> {
   switch (name) {
     case "media_catalog": return mediaApi.publicCatalog(await mediaApi.catalog(base, catalogFilters(args)));
     case "media_keys_status": return mediaApi.keyStatus(base, { redact: true });
+    case "media_providers": return mediaProviders(base);
+    case "media_provider_test": return mediaApi.testMediaProvider(base, String(args.id));
     case "media_estimate": return mediaApi.estimate(base, mediaApi.normalizeMediaBody(args));
     case "media_submit": return mediaSubmit(base, args, options);
     case "media_job_status": return projectJobStatus(await mediaApi.jobStatus(base, String(args.requestId)));

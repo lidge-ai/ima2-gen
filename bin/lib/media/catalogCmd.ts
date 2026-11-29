@@ -2,6 +2,9 @@ import { out } from "../output.js";
 import type { Dict } from "./common.js";
 
 export function printModels(data: Dict): void {
+  if (typeof data.routingPolicy === "string" && data.routingPolicy) {
+    out(`routingPolicy: ${data.routingPolicy}`);
+  }
   for (const model of data.models as Dict[]) {
     out(`${model.id}  ${model.kind}  ${model.vendor}`);
     for (const route of model.routes as Dict[]) {
