@@ -41,7 +41,7 @@ export function registerMediaToolRoutes(app: Express, ctxRaw: RouteRuntimeContex
     try {
       const body = parseEstimateBody(req.body);
       const deps = mediaRunnerDeps(ctx, options.deps);
-      const keys = await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env);
+      const keys = await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env, deps.mcpConnectionManager);
       res.json(estimateMediaJob(deps.registry, keys, body));
     } catch (error) {
       sendMediaError(res, error, "media-estimate");

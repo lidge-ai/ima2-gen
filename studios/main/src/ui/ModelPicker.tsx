@@ -31,6 +31,7 @@ const M = messages(
     "recent": "Recent",
     "local": "On this computer (ComfyUI)",
     "localPrice": "No charge",
+    "accountPrice": "Account credits",
     "ready": "Ready with your keys",
     "needsKey": "Needs a key (add it after picking)",
   },
@@ -58,6 +59,7 @@ const M = messages(
     "recent": "최근 사용",
     "local": "이 컴퓨터에서 실행 (ComfyUI)",
     "localPrice": "요금 없음",
+    "accountPrice": "계정 크레딧",
     "ready": "내 키로 바로 쓸 수 있어요",
     "needsKey": "키가 필요해요 (고른 뒤 넣을 수 있어요)",
   },
@@ -108,10 +110,15 @@ function specChips(model: CatalogModel): string[] {
 
 /** A registered ComfyUI workflow: it runs on this computer, with no key and no provider price. */
 const isLocal = (model: CatalogModel) => model.routes.length > 0 && model.routes.every((route) => route.route === "local");
+const isMcpOnly = (model: CatalogModel) => model.routes.length > 0 && model.routes.every((route) => route.route === "mcp");
 
 function ModelRow({ model, selected, onPick }: { model: CatalogModel; selected: boolean; onPick: () => void }) {
   const t = useT(M);
-  const price = isLocal(model) ? t("localPrice") : (fromPrice(model.routes) ?? t("nonePrice"));
+  const price = isLocal(model)
+    ? t("localPrice")
+    : isMcpOnly(model)
+      ? t("accountPrice")
+      : (fromPrice(model.routes) ?? t("nonePrice"));
   return (
     <li>
       <button type="button" className="model-row" aria-current={selected} onClick={onPick}>

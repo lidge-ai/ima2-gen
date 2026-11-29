@@ -26,11 +26,17 @@ const M = messages(
     noKey: "No key",
     direct: "Direct",
     local: "This computer",
+    mcp: "MCP",
     localFree: "No provider charge",
+    accountCredits: "Account credits",
+    accountSource: "Billed to your connected account credits. ima2 adds nothing on top.",
+    connected: "Connected",
+    connect: "Connect",
     noKeyNeeded: "No key needed",
     ways: "Ways to run {model}",
     use: "Use this model",
     openAdd: "Add a key to use it",
+    openConnect: "Connect to use",
     search: "Search models",
     byMaker: "Filter by maker",
     countAll: "{n} models",
@@ -55,11 +61,17 @@ const M = messages(
     noKey: "키 없음",
     direct: "직결",
     local: "이 컴퓨터",
+    mcp: "MCP",
     localFree: "요금 없음",
+    accountCredits: "계정 크레딧",
+    accountSource: "연결된 계정 크레딧에서 차감돼요. ima2는 따로 붙이는 돈이 없어요.",
+    connected: "연결됨",
+    connect: "연결 필요",
     noKeyNeeded: "키 필요 없음",
     ways: "{model} 실행 경로",
     use: "이 모델 쓰기",
     openAdd: "키 넣고 쓰기",
+    openConnect: "연결하고 쓰기",
     search: "모델 검색",
     byMaker: "제작사로 거르기",
     countAll: "모델 {n}개",
@@ -88,19 +100,28 @@ function priceSource(route: CatalogRoute): string {
 function RouteLine({ route }: { route: CatalogRoute }) {
   const t = useT(M);
   const priced = route.pricing.length > 0;
+  const isMcp = route.route === "mcp";
+  const isLocal = route.route === "local";
+  const tag = route.route === "direct" ? t("direct") : isLocal ? t("local") : isMcp ? t("mcp") : null;
+  const priceText = isLocal ? t("localFree") : isMcp ? t("accountCredits") : priced ? routePrice(route) : t("notPublished");
+  const priceTitle = isLocal ? undefined : isMcp ? t("accountSource") : priceSource(route);
+  const stateText = route.keyless
+    ? t("noKeyNeeded")
+    : isMcp
+      ? t(route.keyConfigured ? "connected" : "connect")
+      : t(route.keyConfigured ? "keySaved" : "noKey");
   return (
     <li className="route-line">
       <VendorLogo id={route.providerId} size={18} />
       <span className="route-line-name">
         <span className="route-line-label" title={routeName(route)}>{routeName(route)}</span>
-        {route.route === "direct" ? <span className="tag">{t("direct")}</span> : route.route === "local" ? <span className="tag">{t("local")}</span> : null}
+        {tag ? <span className="tag">{tag}</span> : null}
       </span>
-      {/* A local route has no published price to be missing and no key to be saved. */}
-      <span className={"route-line-price" + (priced || route.route === "local" ? "" : " is-none")} title={route.route === "local" ? undefined : priceSource(route)}>
-        {route.route === "local" ? t("localFree") : priced ? routePrice(route) : t("notPublished")}
+      <span className={"route-line-price" + (priced || isLocal || isMcp ? "" : " is-none")} title={priceTitle}>
+        {priceText}
       </span>
       <span className={"key-state " + (route.keyConfigured ? "is-on" : "is-off")}>
-        {route.keyless ? t("noKeyNeeded") : route.keyConfigured ? t("keySaved") : t("noKey")}
+        {stateText}
       </span>
     </li>
   );
@@ -139,7 +160,7 @@ function ModelCard({ model }: { model: CatalogModel }) {
       </ul>
       <div className="model-card-foot">
         <a className="btn" href={href(model.kind === "audio" ? "audio" : target, { model: model.id, ...(talking ? { mode: "speak" } : editOnly ? { mode: "edit" } : {}) })}>
-          {modelHasKey(model) ? t("use") : t("openAdd")}
+          {modelHasKey(model) ? t("use") : model.routes.every((r) => r.route === "mcp") ? t("openConnect") : t("openAdd")}
           <Icon name="arrowRight" size={14} />
         </a>
       </div>

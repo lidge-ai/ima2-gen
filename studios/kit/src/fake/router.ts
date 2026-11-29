@@ -127,6 +127,13 @@ async function estimate(req: IncomingMessage, res: ServerResponse, keys: Keys): 
     });
     return;
   }
+  if (selected.route === "mcp") {
+    send(res, 200, {
+      model: model.id, adapter: selected.providerId, route: "mcp", usd: null, quote: { state: "account" },
+      note: "Billed to your connected account credits. ima2 adds nothing on top.",
+    });
+    return;
+  }
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
   const num = (v: unknown) => (typeof v === "number" ? v : undefined);
   const request = {
@@ -387,6 +394,46 @@ async function dispatch(req: IncomingMessage, res: ServerResponse, jobs: Jobs, k
   }
   await dispatchOther(req, res, p, url, jobs, keys);
 }
+function mcpRoute(req: IncomingMessage, res: ServerResponse, parts: string[], keys: Keys): void {
+  const mcpProviders = makeCatalog(keys.keyed).providers.filter((p) => p.route === "mcp" && p.mcpProvider);
+  const statusOf = (p: (typeof mcpProviders)[number]) => ({
+    provider: p.mcpProvider!,
+    state: keys.keyed.has(p.id) ? "connected" as const : "disconnected" as const,
+  });
+  if (req.method === "GET" && parts[2] === "providers" && !parts[3]) {
+    send(res, 200, {
+      ok: true,
+      providers: mcpProviders.map((p) => ({
+        id: p.mcpProvider!, endpoint: `https://mcp.example/${p.mcpProvider}`, enabled: true,
+        executable: p.mcpExecutable ?? true, ...(p.mcpLockReason ? { lockReason: p.mcpLockReason } : {}), status: statusOf(p),
+      })),
+    });
+    return;
+  }
+  const provider = mcpProviders.find((p) => p.mcpProvider === parts[3]);
+  if (!provider) throw new Fault(404, "MCP_PROVIDER_UNKNOWN", "Unknown MCP provider", "not-found");
+  if (req.method === "GET" && parts[4] === "status") {
+    send(res, 200, { ok: true, status: statusOf(provider) });
+    return;
+  }
+  if (req.method === "POST" && parts[4] === "connect") {
+    keys.keyed.add(provider.id);
+    send(res, 200, { ok: true, status: { ...statusOf(provider), connectedAt: new Date().toISOString() } });
+    return;
+  }
+  if (req.method === "POST" && parts[4] === "refresh") {
+    const status = statusOf(provider);
+    send(res, status.state === "connected" ? 200 : 409, { ok: status.state === "connected", status });
+    return;
+  }
+  if (req.method === "DELETE" && parts[4] === "connection") {
+    keys.keyed.delete(provider.id);
+    send(res, 200, { ok: true, status: statusOf(provider) });
+    return;
+  }
+  throw missing();
+}
+
 async function dispatchOther(
   req: IncomingMessage,
   res: ServerResponse,
@@ -396,6 +443,10 @@ async function dispatchOther(
   keys: Keys,
 ): Promise<void> {
   const method = req.method;
+  if (p[1] === "mcp" && p[2] === "providers") {
+    mcpRoute(req, res, p, keys);
+    return;
+  }
   if (p[1] === "history") {
     await history(req, res, p, url, jobs);
     return;

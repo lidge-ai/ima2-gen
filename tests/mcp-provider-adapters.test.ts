@@ -4,9 +4,25 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RUNWAY_MODEL_CATALOG, runwayAdapter } from "../lib/mcp/adapters/runway.js";
-import { higgsfieldAdapter, HIGGSFIELD_BILLING_DENYLIST } from "../lib/mcp/adapters/higgsfield.js";
-import { importUrlToHiggsfield, uploadLocalMediaToHiggsfield } from "../lib/mcp/adapters/higgsfieldUpload.js";
+import {
+  clearDiscoveredRunwayModels,
+  registerDiscoveredRunwayModels,
+  resolveRunwayCatalogFromTools,
+  RUNWAY_MODEL_CATALOG,
+  runwayAdapter,
+} from "../lib/mcp/adapters/runway.js";
+import { uploadBufferToRunway } from "../lib/mcp/adapters/runwayUpload.js";
+import {
+  clearDiscoveredHiggsfieldModels,
+  higgsfieldAdapter,
+  HIGGSFIELD_BILLING_DENYLIST,
+  registerHiggsfieldVideoReferenceModels,
+} from "../lib/mcp/adapters/higgsfield.js";
+import {
+  importUrlToHiggsfield,
+  uploadBufferToHiggsfield,
+  uploadLocalMediaToHiggsfield,
+} from "../lib/mcp/adapters/higgsfieldUpload.js";
 
 test("runway image request maps to generate_image with rationale and count=1", () => {
   const plan = runwayAdapter.buildGenerateCall({ kind: "image", prompt: "a red fox", model: "gen-4", ratio: "16:9" });
@@ -253,4 +269,176 @@ test("higgsfield import wraps media_import_url and returns media_id", async () =
   const id = await importUrlToHiggsfield(manager as never, "https://cdn.example.com/a.png", "image");
   assert.equal(id, "mid-9");
   assert.deepEqual(calls, [{ name: "media_import_url", args: { url: "https://cdn.example.com/a.png", type: "image" } }]);
+});
+
+test("runway dynamic enum discovery merges live models while rejecting truly unknown models", (t) => {
+  t.after(() => clearDiscoveredRunwayModels());
+  const tools = [
+    {
+      name: "generate_image",
+      inputSchema: {
+        type: "object",
+        properties: { model: { type: "string", enum: ["nano-banana-pro", "nano-banana-2"] } },
+      },
+    },
+    {
+      name: "generate_video",
+      inputSchema: {
+        type: "object",
+        properties: {
+          model: { type: "string", enum: ["seedance-2", "seedance-2.5", "kling-4-pro"] },
+          duration: { type: "number", minimum: 4, maximum: 15 },
+          resolution: { type: "string", enum: ["720p", "1080p"] },
+          generateAudio: { type: "boolean" },
+        },
+      },
+    },
+  ];
+  const resolved = resolveRunwayCatalogFromTools(tools);
+  assert.equal(resolved.image[0].id, "nano-banana-pro");
+  assert.equal(resolved.image[0].capabilities.source, "verified-contract");
+  const nano2 = resolved.image.find((m) => m.id === "nano-banana-2");
+  assert.equal(nano2?.label, "Nano Banana 2");
+  assert.equal(nano2?.capabilities.source, "provider-declared");
+  assert.deepEqual(nano2?.capabilities.inputRoles, ["text", "image_references"]);
+  const seedance25 = resolved.video.find((m) => m.id === "seedance-2.5");
+  assert.equal(seedance25?.label, "Seedance 2.5");
+  assert.deepEqual(seedance25?.capabilities.inputRoles, ["text", "start_image", "end_image"]);
+  assert.ok(seedance25?.capabilities.parameters.some((p) => p.name === "duration"));
+  assert.ok(seedance25?.capabilities.parameters.some((p) => p.name === "resolution"));
+  assert.ok(seedance25?.capabilities.parameters.some((p) => p.name === "generateAudio"));
+
+  registerDiscoveredRunwayModels(resolved);
+  const imgPlan = runwayAdapter.buildGenerateCall({ kind: "image", prompt: "owl", model: "nano-banana-2", ratio: "4:3" });
+  assert.equal(imgPlan.args.model, "nano-banana-2");
+  const vidPlan = runwayAdapter.buildGenerateCall({
+    kind: "video", prompt: "owl flies", model: "seedance-2.5", ratio: "16:9",
+    parameters: { duration: 10, resolution: "1080p", generateAudio: false },
+  });
+  assert.equal(vidPlan.args.model, "seedance-2.5");
+  assert.equal(vidPlan.args.duration, 10);
+  assert.equal(vidPlan.args.resolution, "1080p");
+  assert.equal(vidPlan.args.generateAudio, false);
+  assert.throws(() => runwayAdapter.buildGenerateCall({ kind: "image", prompt: "x", model: "dall-e-9" }), /MCP_MODEL_UNSUPPORTED/);
+  assert.throws(() => runwayAdapter.buildGenerateCall({ kind: "video", prompt: "x", model: "sora-99" }), /MCP_MODEL_UNSUPPORTED/);
+
+  clearDiscoveredRunwayModels();
+  assert.throws(() => runwayAdapter.buildGenerateCall({ kind: "video", prompt: "x", model: "seedance-2.5" }), /MCP_MODEL_UNSUPPORTED/);
+});
+
+test("higgsfield forwards expanded 2026 media knobs and drops billing/cost keys", () => {
+  const expanded = {
+    generate_audio: true, sound: false, genre: "noir", mode: "pro",
+    soul_id: "soul-42", seed: 1337, slow_motion: true, cfg_scale: 7.5,
+    preset_id: "preset-1", multi_shots: true, multi_shot_mode: "auto",
+    width: 1280, height: 720, get_cost: true, confirm_billing_purchase: true,
+  };
+  const plan = higgsfieldAdapter.buildGenerateCall({ kind: "video", prompt: "city", model: "cinematic_studio_3_0", parameters: expanded });
+  const params = plan.args.params as Record<string, unknown>;
+  for (const key of [
+    "generate_audio", "sound", "genre", "mode", "soul_id", "seed",
+    "slow_motion", "cfg_scale", "preset_id", "multi_shots", "multi_shot_mode", "width", "height",
+  ] as const) {
+    assert.equal(params[key], expanded[key], `expected ${key} to forward`);
+  }
+  assert.equal("get_cost" in params, false);
+  assert.equal("confirm_billing_purchase" in params, false);
+});
+
+test("higgsfield gates referenceVideoUrl to capable or discovered models only", (t) => {
+  t.after(() => clearDiscoveredHiggsfieldModels());
+  for (const model of ["seedance_2", "magi_1", "kling_3"]) {
+    const plan = higgsfieldAdapter.buildGenerateCall({
+      kind: "video", prompt: "restyle", model, referenceVideoUrl: "media-vid-1",
+    });
+    assert.deepEqual((plan.args.params as Record<string, unknown>).medias, [{ value: "media-vid-1", role: "video" }]);
+  }
+  assert.throws(() => higgsfieldAdapter.buildGenerateCall({
+    kind: "video", prompt: "x", model: "custom_v2v", referenceVideoUrl: "media-vid-2",
+  }), /MCP_INPUT_ROLE_UNSUPPORTED:custom_v2v:video_references/);
+  registerHiggsfieldVideoReferenceModels(["custom_v2v"]);
+  const custom = higgsfieldAdapter.buildGenerateCall({
+    kind: "video", prompt: "x", model: "custom_v2v", referenceVideoUrl: "media-vid-2",
+  });
+  assert.deepEqual((custom.args.params as Record<string, unknown>).medias, [{ value: "media-vid-2", role: "video" }]);
+});
+
+test("higgsfield parsePoll rejects non-HTTPS rawUrl schemes (SSRF guard)", () => {
+  const ok = higgsfieldAdapter.parsePoll({
+    structuredContent: { generation: { status: "completed", results: { rawUrl: "https://cdn.higgsfield.ai/out.mp4" } } },
+  });
+  assert.deepEqual(ok.outputUrls, ["https://cdn.higgsfield.ai/out.mp4"]);
+
+  for (const badUrl of ["http://127.0.0.1:8080/internal.png", "file:///etc/passwd", "ftp://internal/a.mp4"]) {
+    const poll = higgsfieldAdapter.parsePoll({
+      structuredContent: { generation: { status: "completed", results: { rawUrl: badUrl } } },
+    });
+    assert.deepEqual(poll.outputUrls, [], `expected ${badUrl} to be rejected`);
+  }
+});
+
+test("uploadBufferToRunway uploads bytes via fake fetchImpl and assertTarget", async () => {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const manager = {
+    callTool: async (_provider: string, name: string, args: Record<string, unknown>) => {
+      calls.push({ name, args });
+      if (name === "init_upload") {
+        return { structuredContent: { uploadId: "11111111-1111-1111-1111-111111111111", uploadUrls: ["https://upload.example/part-1"] } };
+      }
+      if (name === "complete_upload") {
+        return { structuredContent: { url: "https://cdn.runway.example/datasets/asset-1.png" } };
+      }
+      throw new Error(`unexpected ${name}`);
+    },
+  };
+  const checked: string[] = [];
+  const fetched: Array<{ url: string; len: number; ct: string | null }> = [];
+  const assetUrl = await uploadBufferToRunway(manager as never, new Uint8Array([1, 2, 3, 4]), {
+    filename: "frame.png",
+    mimeType: "image/png",
+    assertTarget: async (url) => { checked.push(url.href); },
+    fetchImpl: async (target, init) => {
+      fetched.push({
+        url: String(target),
+        len: (init?.body as Uint8Array).byteLength,
+        ct: (init?.headers as Record<string, string>)["content-type"] ?? null,
+      });
+      return new Response(null, { status: 200, headers: { etag: '"etag-abc"' } });
+    },
+  });
+  assert.equal(assetUrl, "https://cdn.runway.example/datasets/asset-1.png");
+  assert.deepEqual(checked, ["https://upload.example/part-1"]);
+  assert.deepEqual(fetched, [{ url: "https://upload.example/part-1", len: 4, ct: "image/png" }]);
+  assert.deepEqual(calls.map((c) => c.name), ["init_upload", "complete_upload"]);
+  await assert.rejects(uploadBufferToRunway(manager as never, new Uint8Array(), { filename: "empty.png", mimeType: "image/png" }), /MCP_UPLOAD_EMPTY/);
+});
+
+test("uploadBufferToHiggsfield uploads bytes via fake fetchImpl and honors assertTarget", async () => {
+  const calls: string[] = [];
+  const manager = {
+    callTool: async (_provider: string, name: string) => {
+      calls.push(name);
+      if (name === "media_upload") {
+        return { structuredContent: { uploads: [{ upload_url: "https://upload.higgsfield.example/1", media_id: "mid-buf" }] } };
+      }
+      return { structuredContent: { results: [{ media_id: "mid-buf" }] } };
+    },
+  };
+  let fetchCount = 0;
+  const id = await uploadBufferToHiggsfield(manager as never, new Uint8Array([9, 8, 7]), {
+    filename: "clip.mp4",
+    mimeType: "video/mp4",
+    assertTarget: async () => {},
+    fetchImpl: async () => { fetchCount += 1; return new Response(null, { status: 200 }); },
+  });
+  assert.equal(id, "mid-buf");
+  assert.equal(fetchCount, 1);
+  assert.deepEqual(calls, ["media_upload", "media_confirm"]);
+
+  await assert.rejects(uploadBufferToHiggsfield(manager as never, new Uint8Array([1]), {
+    filename: "bad.png",
+    mimeType: "image/png",
+    assertTarget: async () => { throw new Error("MCP_DOWNLOAD_PRIVATE_IP:127.0.0.1"); },
+    fetchImpl: async () => { throw new Error("must not fetch blocked target"); },
+  }), /MCP_DOWNLOAD_PRIVATE_IP/);
 });

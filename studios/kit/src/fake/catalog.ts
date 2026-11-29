@@ -16,11 +16,15 @@ import type {
 
 interface ProviderDef {
   label: string;
-  route: "direct" | "aggregator" | "local";
+  route: "direct" | "aggregator" | "local" | "mcp";
   consoleUrl: string;
   extraFields?: CatalogProvider["extraFields"];
   /** A route on the person's own machine (ComfyUI): no key, no provider price. */
   keyless?: boolean;
+  /** MCP provider id when route === "mcp". */
+  mcpProvider?: string;
+  mcpExecutable?: boolean;
+  mcpLockReason?: string;
 }
 
 const PROVIDERS: Record<string, ProviderDef> = {
@@ -53,6 +57,7 @@ const PROVIDERS: Record<string, ProviderDef> = {
   fal: { label: "fal", route: "aggregator", consoleUrl: "https://fal.ai/dashboard/keys" },
   replicate: { label: "Replicate", route: "aggregator", consoleUrl: "https://replicate.com/account/api-tokens" },
   "comfy-local": { label: "ComfyUI (your server)", route: "local", consoleUrl: "", keyless: true },
+  "runway-mcp": { label: "Runway", route: "mcp", consoleUrl: "", mcpProvider: "runway", mcpExecutable: true },
 };
 
 type Params = MediaModelSpec["params"];
@@ -384,6 +389,15 @@ const MODELS: ModelRow[] = [
     { resolutions: ["1024x1024", "1536x1024", "1024x1536"], seed: true },
     { "comfy-local": null },
   ],
+  // An MCP account route (route "mcp"): billed to connected account credits, never listed as an API key.
+  [
+    "runway/gen-4.5",
+    "Gen-4.5",
+    "video",
+    T2V,
+    V_SHORT,
+    { "runway-mcp": null },
+  ],
 ];
 
 /**
@@ -413,17 +427,21 @@ function pricing(kind: MediaKind, tasks: readonly MediaTask[], usd: number | nul
 
 function toModel(row: ModelRow, keyed: ReadonlySet<string>): CatalogModel {
   const [id, label, kind, tasks, params, routes, routeParams] = row;
-  const entries = Object.entries(routes).map(([providerId, usd]) => ({
-    providerId,
-    route: PROVIDERS[providerId]!.route,
-    label: PROVIDERS[providerId]!.label,
-    upstreamId: providerId === "fal" || providerId === "replicate" ? providerId + ":" + id : id.split("/")[1]!,
-    pricing: PRICE_ROWS[id]?.[providerId] ? [...PRICE_ROWS[id]![providerId]!] : pricing(kind, tasks, usd, id),
-    docsUrl: PROVIDERS[providerId]!.consoleUrl,
-    keyConfigured: keyed.has(providerId) || !!PROVIDERS[providerId]!.keyless,
-    ...(PROVIDERS[providerId]!.keyless ? { keyless: true } : {}),
-    ...(ROUTE_TASKS[id]?.[providerId] ? { tasks: ROUTE_TASKS[id]![providerId]! } : {}),
-  }));
+  const entries = Object.entries(routes).map(([providerId, usd]) => {
+    const def = PROVIDERS[providerId]!;
+    return {
+      providerId,
+      route: def.route,
+      label: def.label,
+      upstreamId: providerId === "fal" || providerId === "replicate" ? providerId + ":" + id : id.split("/")[1]!,
+      pricing: PRICE_ROWS[id]?.[providerId] ? [...PRICE_ROWS[id]![providerId]!] : pricing(kind, tasks, usd, id),
+      docsUrl: def.consoleUrl,
+      keyConfigured: keyed.has(providerId) || !!def.keyless,
+      ...(def.keyless ? { keyless: true } : {}),
+      ...(def.mcpProvider ? { mcpProvider: def.mcpProvider } : {}),
+      ...(ROUTE_TASKS[id]?.[providerId] ? { tasks: ROUTE_TASKS[id]![providerId]! } : {}),
+    };
+  });
   const rank = (r: (typeof entries)[number]) => (r.keyConfigured ? 0 : 2) + (r.route === "direct" ? 0 : 1);
   return {
     id,
@@ -446,6 +464,12 @@ export function makeCatalog(keyed: ReadonlySet<string>): Catalog {
     consoleUrl: def.consoleUrl,
     keyConfigured: keyed.has(id) || !!def.keyless,
     ...(def.keyless ? { keyless: true } : {}),
+    ...(def.mcpProvider ? {
+      mcpProvider: def.mcpProvider,
+      mcpState: keyed.has(id) ? "connected" as const : "disconnected" as const,
+      mcpExecutable: def.mcpExecutable ?? true,
+      ...(def.mcpLockReason ? { mcpLockReason: def.mcpLockReason } : {}),
+    } : {}),
     ...(def.extraFields ? { extraFields: def.extraFields } : {}),
   }));
   return { providers, models: MODELS.map((row) => toModel(row, keyed)) };
@@ -479,6 +503,7 @@ export function wireCatalog(keys: import("./keys.ts").Keys) {
       docsUrl: route.docsUrl,
       hasKey: route.keyConfigured,
       ...(route.keyless ? { keyless: true } : {}),
+      ...(route.mcpProvider ? { mcpProvider: route.mcpProvider } : {}),
     })),
     defaultRoute: model.routes.find((route) => route.keyConfigured)?.providerId ?? null,
   }));
@@ -491,7 +516,13 @@ export function wireCatalog(keys: import("./keys.ts").Keys) {
     keyPrefix: provider.keyPrefix ?? null,
     hasKey: provider.keyConfigured,
     ...(provider.keyless ? { keyless: true } : {}),
-    keySource: keys.env.has(provider.id) ? "env" : provider.keyConfigured ? "config" : null,
+    ...(provider.mcpProvider ? {
+      mcpProvider: provider.mcpProvider,
+      ...(provider.mcpState ? { mcpState: provider.mcpState } : {}),
+      ...(provider.mcpExecutable !== undefined ? { mcpExecutable: provider.mcpExecutable } : {}),
+      ...(provider.mcpLockReason ? { mcpLockReason: provider.mcpLockReason } : {}),
+    } : {}),
+    keySource: provider.mcpProvider ? null : keys.env.has(provider.id) ? "env" : provider.keyConfigured ? "config" : null,
     maskedKey: null,
     extraFields: (provider.extraFields ?? []).map((field) => ({
       ...field,

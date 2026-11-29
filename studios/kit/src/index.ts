@@ -34,7 +34,7 @@ export {
   type VendorManifest,
 } from "./vendors.ts";
 export { reduceJobEvent } from "./jobReducer.ts";
-export { toCatalog, toKeyStatuses, fromWireJob } from "./adapt.ts";
+export { toCatalog, toKeyStatuses, toQuote, fromWireJob } from "./adapt.ts";
 export { toWorkflowDef, toWireRun, toEstimate, localizeWorkflow, stepLabel, SHOTS_MAX_TOTAL_SEC } from "./adaptWorkflow.ts";
 export { toHistoryItem, toHistoryPage } from "./adaptHistory.ts";
 export type * from "./wire.ts";

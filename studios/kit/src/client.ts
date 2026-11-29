@@ -6,10 +6,10 @@ import { toEstimate, toWireRun, toWorkflowDef, stepLabels } from "./adaptWorkflo
 import { followEvents, type StreamStatus, type SubscribeOptions } from "./events.ts";
 import { Http, StudioApiError, type HttpOptions } from "./http.ts";
 import type {
-  Accepted, Catalog, ComfyResultGraph, HistoryPage, HistoryQuery, Job, JobEvent, JobOutput, KeySaveBody, KeyStatus, MediaEstimateResult, MediaSubmitBody, ShowcaseItem, UploadedInput, VoiceList,
+  Accepted, Catalog, ComfyResultGraph, HistoryPage, HistoryQuery, Job, JobEvent, JobOutput, KeySaveBody, KeyStatus, McpProviderInfo, McpProviderStatus, MediaEstimateResult, MediaSubmitBody, ShowcaseItem, UploadedInput, VoiceList,
   WebSpend, WorkflowDef, WorkflowEstimate, WorkflowRunBody,
 } from "./types.ts";
-import type { WireAccepted, WireCatalog, WireEstimateResponse, WireHistoryPage, WireInput, WireJob, WireMediaEstimate, WireWorkflow } from "./wire.ts";
+import type { WireAccepted, WireCatalog, WireEstimateResponse, WireHistoryPage, WireInput, WireJob, WireMcpProvider, WireMcpStatus, WireMediaEstimate, WireWorkflow } from "./wire.ts";
 
 export type { StreamStatus };
 
@@ -76,6 +76,51 @@ function keysApi(http: Http) {
       return { key: (await list()).find((k) => k.keyVocabulary === vocab) };
     },
     remove: (vocab: string) => http.request<unknown>("DELETE", "/api/keys/" + enc(vocab)).then(() => undefined),
+  };
+}
+
+function hasMcpStatus(_status: number, body: unknown): boolean {
+  const rec = body as { status?: { state?: unknown } } | undefined;
+  return Boolean(rec && typeof rec === "object" && rec.status && typeof rec.status.state === "string");
+}
+
+function mcpApi(http: Http) {
+  return {
+    providers: async (signal?: AbortSignal): Promise<McpProviderInfo[]> => {
+      const wire = await http.request<{ providers?: WireMcpProvider[] }>("GET", "/api/mcp/providers", signal ? { signal } : {});
+      return wire.providers ?? [];
+    },
+    status: async (id: string, signal?: AbortSignal): Promise<McpProviderStatus> => {
+      const wire = await http.request<{ status: WireMcpStatus }>(
+        "GET",
+        "/api/mcp/providers/" + enc(id) + "/status",
+        signal ? { signal } : {},
+      );
+      return wire.status;
+    },
+    connect: async (id: string): Promise<McpProviderStatus> => {
+      const wire = await http.request<{ status: WireMcpStatus }>(
+        "POST",
+        "/api/mcp/providers/" + enc(id) + "/connect",
+        { acceptStatus: hasMcpStatus },
+      );
+      return wire.status;
+    },
+    refresh: async (id: string): Promise<McpProviderStatus> => {
+      const wire = await http.request<{ status: WireMcpStatus }>(
+        "POST",
+        "/api/mcp/providers/" + enc(id) + "/refresh",
+        { acceptStatus: hasMcpStatus },
+      );
+      return wire.status;
+    },
+    disconnect: async (id: string): Promise<McpProviderStatus> => {
+      const wire = await http.request<{ status: WireMcpStatus }>(
+        "DELETE",
+        "/api/mcp/providers/" + enc(id) + "/connection",
+      );
+      return wire.status;
+    },
   };
 }
 
@@ -184,6 +229,7 @@ export function createStudioClient(options: StudioClientOptions = {}) {
     catalog: async (signal?: AbortSignal): Promise<Catalog> =>
       toCatalog(await http.request<WireCatalog>("GET", "/api/media/catalog", signal ? { signal } : {})),
     keys: keysApi(http),
+    mcp: mcpApi(http),
     uploads: uploadsApi(http),
     media: mediaApi(http, cache, options.sessionId),
     history: historyApi(http, options.browserId),

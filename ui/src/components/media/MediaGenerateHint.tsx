@@ -16,14 +16,16 @@ export function MediaGenerateHint({ id, readiness }: { id: string; readiness: Me
   const name = selection.label ?? selection.model;
   const failed = useAppStore((s) => s.mediaFailure?.selection?.model === selection.model);
   let text: string;
-  if (blocker?.code === "key") text = t("mediaPicker.blockKey", { provider: blocker.route.label });
-  else if (blocker?.code === "input") text = t(`mediaPicker.problem.${blocker.problem.code}`, { min: blocker.problem.min, max: blocker.problem.max, have: blocker.problem.have });
+  if (blocker?.code === "key") {
+    text = t(blocker.route.route === "mcp" ? "mediaPicker.blockMcp" : "mediaPicker.blockKey", { provider: blocker.route.label });
+  } else if (blocker?.code === "input") text = t(`mediaPicker.problem.${blocker.problem.code}`, { min: blocker.problem.min, max: blocker.problem.max, have: blocker.problem.have });
   else if (blocker?.code === "form") text = formProblemText(blocker.problem, t);
   else if (failed) text = t("mediaPicker.failure.hint", { model: name });
   else {
     const amount = quoteAmount(view, t);
     text = amount ? t("mediaPicker.estimate.hint", { model: name, amount }) : view.quote.state === "pending" ? name
       : view.quote.state === "local" ? t("mediaPicker.estimate.hintLocal", { model: name })
+      : view.quote.state === "account" ? t("mediaPicker.estimate.hintAccount", { model: name })
       : view.quote.state === "usage" ? t("mediaPicker.estimate.hintUsage", { model: name }) : t("mediaPicker.estimate.hintNoPrice", { model: name });
   }
   return <p id={id} className={`generate-row__media${blocker ? " generate-row__media--blocked" : ""}`} role="status">{text}</p>;

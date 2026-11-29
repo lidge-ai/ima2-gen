@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toCatalog, toKeyStatuses, toWireSubmit, fromWireJob, nameParts } from "../src/adapt.ts";
+import { toCatalog, toKeyStatuses, toQuote, toWireSubmit, fromWireJob, nameParts } from "../src/adapt.ts";
 import { JobCache } from "../src/client.ts";
 import { toWorkflowDef, toWireRun, toEstimate, localizeWorkflow } from "../src/adaptWorkflow.ts";
 import { toHistoryPage, historyParams } from "../src/adaptHistory.ts";
@@ -203,4 +203,35 @@ test("a cut list reaches the server as ordered shots, and its field reads in the
   });
   // Without shots nothing about them is sent, so a planned clip goes out as before.
   assert.deepEqual(toWireRun({ inputs: { prompt: "scene" }, params: { duration: 5 }, shots: [] }, def).values, { prompt: "scene", duration: 5 });
+});
+
+test("an MCP route carries MCP metadata, quotes account credits, and is excluded from API key statuses", () => {
+  const wire = wireCatalog(new Keys(["openai"]));
+  const mcpAdapter = {
+    id: "runway-mcp", label: "Runway", route: "mcp" as const, keyVocabulary: "runway-mcp", consoleUrl: "",
+    keyPrefix: null, hasKey: false, keySource: null, extraFields: [], modelCount: 1,
+    mcpProvider: "runway", mcpState: "disconnected" as const, mcpExecutable: false, mcpLockReason: "Account upgrade required",
+  };
+  const mcpModel = {
+    id: "runway/gen-4.5-locked", label: "Gen-4.5 Locked", vendor: "runway", kind: "video" as const,
+    tasks: ["text-to-video" as const], defaultRoute: null,
+    routes: [{
+      adapter: "runway-mcp", route: "mcp" as const, label: "Runway", upstreamId: "gen-4.5",
+      tasks: ["text-to-video" as const], params: {}, pricing: [], docsUrl: "", hasKey: false, mcpProvider: "runway",
+    }],
+  };
+  const withMcp = {
+    models: [...wire.models, mcpModel],
+    adapters: [...wire.adapters.filter((a) => a.id !== "runway-mcp"), mcpAdapter],
+  };
+  const catalog = toCatalog(withMcp);
+  const provider = catalog.providers.find((p) => p.id === "runway-mcp");
+  assert.deepEqual(
+    [provider?.route, provider?.mcpProvider, provider?.mcpState, provider?.mcpExecutable, provider?.mcpLockReason],
+    ["mcp", "runway", "disconnected", false, "Account upgrade required"],
+  );
+  const route = catalog.models.find((m) => m.id === "runway/gen-4.5-locked")?.routes[0];
+  assert.deepEqual([route?.route, route?.mcpProvider, route?.keyConfigured], ["mcp", "runway", false]);
+  assert.equal(toKeyStatuses(withMcp).some((k) => k.keyVocabulary === "runway-mcp"), false, "MCP accounts are never API keys");
+  assert.deepEqual(toQuote({ state: "account" }), { state: "account" });
 });

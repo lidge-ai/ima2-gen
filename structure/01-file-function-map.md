@@ -95,7 +95,7 @@ routes/
 | `routes/history.ts` | 171 | History list, cursor pagination, favorites-only filtering, grouped gallery, soft delete (OS trash), restore, gallery favorite toggle, permanent delete |
 | `routes/imageImport.ts` | 38 | `POST /api/history/import-local` raw image upload (PNG/JPEG/WebP) — Phase 10 drop-import for Canvas |
 | `routes/health.ts` | 154 | Providers, health, OAuth status, inflight list/cancel for classic/node/multimode jobs, billing |
-| `routes/mcpConnections.ts` | 164 | MCP provider list/status/connect/callback/refresh/disconnect/model routes; truthful state-to-HTTP mapping and secret-free responses |
+| `routes/mcpConnections.ts` | 175 | MCP provider list/status/connect/callback/refresh/disconnect/model routes; truthful state-to-HTTP mapping and secret-free responses |
 | `routes/storage.ts` | 48 | Gallery storage status and generated-folder open action |
 | `routes/metadata.ts` | 81 | `/api/metadata/read` for embedded XMP image metadata extraction |
 | `routes/annotations.ts` | 119 | `GET/PUT/DELETE /api/annotations/:filename` for canvas annotation overlays |
@@ -125,9 +125,9 @@ routes/
 | `bin/lib/mcpMediaHandlers.ts` | 87 | Media MCP tool handlers and response projection |
 | `bin/lib/mcpWorkflowHandlers.ts` | 25 | Workflow MCP tool handlers |
 | `lib/providers/media/toolSchema.ts` | 181 | Media and workflow tool descriptors and schemas |
-| `lib/providers/media/estimate.ts` | 84 | Published media price estimates |
+| `lib/providers/media/estimate.ts` | 101 | Published media price estimates |
 | `routes/mediaTools.ts` | 51 | Media descriptors, estimates and workflow schema routes |
-| `bin/lib/media/catalogCmd.ts` | 16 | Catalog display |
+| `bin/lib/media/catalogCmd.ts` | 22 | Catalog display |
 | `bin/lib/media/common.ts` | 75 | Shared media CLI inputs and options |
 | `bin/lib/media/jobCmd.ts` | 23 | Media job CLI actions |
 | `bin/lib/media/keysCmd.ts` | 58 | Media key CLI actions |

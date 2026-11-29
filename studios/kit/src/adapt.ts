@@ -41,6 +41,7 @@ function toModel(model: WireModel): CatalogModel {
       providerId: r.adapter, route: r.route, label: r.label, upstreamId: r.upstreamId,
       pricing: r.pricing, docsUrl: r.docsUrl, keyConfigured: r.hasKey, tasks: r.tasks,
       ...(r.keyless ? { keyless: true } : {}),
+      ...(r.mcpProvider ? { mcpProvider: r.mcpProvider } : {}),
     })),
     routeParams: Object.fromEntries(routes.map((r) => [r.adapter, r.params])),
     defaultRoute: model.defaultRoute,
@@ -69,6 +70,10 @@ function toProvider(a: WireAdapter): CatalogProvider {
     ...(a.keyPrefix ? { keyPrefix: a.keyPrefix } : {}),
     keyConfigured: a.hasKey,
     ...(a.keyless ? { keyless: true } : {}),
+    ...(a.mcpProvider ? { mcpProvider: a.mcpProvider } : {}),
+    ...(a.mcpState ? { mcpState: a.mcpState } : {}),
+    ...(a.mcpExecutable !== undefined ? { mcpExecutable: a.mcpExecutable } : {}),
+    ...(a.mcpLockReason ? { mcpLockReason: a.mcpLockReason } : {}),
     extraFields: a.extraFields.map((f) => ({ name: f.name, secret: f.secret, required: f.required })),
   };
 }
@@ -80,8 +85,10 @@ export function toCatalog(wire: WireCatalog): Catalog {
 /** One status per key vocabulary, built from the catalog's adapter list (several adapters can share a key). */
 export function toKeyStatuses(wire: WireCatalog): KeyStatus[] {
   const byVocab = new Map<string, WireAdapter[]>();
-  // A keyless lane (a local server) has no key to show a status for.
-  for (const a of wire.adapters.filter((adapter) => !adapter.keyless)) byVocab.set(a.keyVocabulary, [...(byVocab.get(a.keyVocabulary) ?? []), a]);
+  // Keyless lanes (local servers) and MCP account lanes have no API key to paste or show a status for.
+  for (const a of wire.adapters.filter((adapter) => !adapter.keyless && !adapter.mcpProvider && adapter.route !== "mcp")) {
+    byVocab.set(a.keyVocabulary, [...(byVocab.get(a.keyVocabulary) ?? []), a]);
+  }
   return [...byVocab.entries()].map(([vocab, adapters]) => {
     const first = adapters[0]!;
     const source = first.keySource === "env" ? "env" : first.keySource === "config" ? "config" : null;
@@ -174,6 +181,7 @@ export function toQuote(wire: WireMediaEstimate["quote"] | undefined): MediaQuot
       return { state: "usage", unit };
     case "unpriced":
     case "local":
+    case "account":
       return { state: wire.state };
     default:
       return { state: "unknown" };

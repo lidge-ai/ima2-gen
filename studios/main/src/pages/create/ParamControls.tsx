@@ -1,7 +1,7 @@
 import { messages, tr, useT } from "../../i18n.ts";
 import { resolutionParts, type CatalogModel } from "@ima2/studio-kit";
 import { SettingTile, type TileOption } from "../../ui/SettingTile.tsx";
-import { routeName, routePrice } from "../../ui/format.ts";
+import { mcpRouteMeta, routeKindLabel, routeName, routePrice } from "../../ui/format.ts";
 import { VendorLogo } from "../../ui/VendorLogo.tsx";
 import type { CreateForm } from "./form.ts";
 
@@ -83,11 +83,12 @@ export function routeOptions(model: CatalogModel): TileOption<string>[] {
       icon: <VendorLogo id={route.providerId} size={16} />,
       // A local route has no price and no key: it says where it runs instead.
       meta: route.route === "local"
-        ? tr(M, "local")
-        : (tr(M, route.route === "direct" ? "direct" : "aggregator")) +
-          " · " +
-          routePrice(route) +
-          (route.keyConfigured ? "" : " · " + tr(M, "noKey")),
+        ? routeKindLabel("local")
+        : route.route === "mcp"
+          ? mcpRouteMeta(route)
+          : routeKindLabel(route.route) +
+            " · " +
+            (route.keyConfigured ? routePrice(route) : tr(M, "noKey")),
     })),
   ];
 }

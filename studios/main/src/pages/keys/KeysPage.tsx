@@ -3,6 +3,7 @@ import { M } from "./messages.ts";
 import { useEffect, useState } from "react";
 import type { Catalog, KeyStatus } from "@ima2/studio-kit";
 import { useStudio, useStudioApi } from "../../studio/context.tsx";
+import { McpProviderRow } from "./McpProviderRow.tsx";
 import { ProviderRow } from "./ProviderRow.tsx";
 import "../../styles/keys.css";
 
@@ -42,8 +43,9 @@ function ProviderGroups({
   clearSearch: () => void;
 }) {
   const t = useT(M);
-  // A keyless provider (a local server) has no key to manage, so it has no row here.
+  // A keyless provider (a local server) has no key or account to manage, so it has no row here.
   const providers = catalog.providers.filter((p) => !p.keyless && (p.label + " " + p.id).toLowerCase().includes(query.toLowerCase()));
+  const mcpGroup = providers.filter((provider) => provider.route === "mcp");
   return (
     <>
       {!providers.length ? <div><p>{t("noMatch")}</p><button className="btn" type="button" onClick={clearSearch}>{t("clearSearch")}</button></div> : null}
@@ -64,6 +66,19 @@ function ProviderGroups({
           </section>
         ) : null;
       })}
+      {mcpGroup.length ? (
+        <section className="key-group" key="mcp">
+          <h2>{t("mcpAccounts")}</h2>
+          {mcpGroup.map((provider) => (
+            <McpProviderRow
+              key={provider.id}
+              provider={provider}
+              models={catalog.models.filter((m) => m.routes.some((r) => r.providerId === provider.id))}
+              focused={focus === provider.mcpProvider || focus === provider.id || focus === provider.keyVocabulary}
+            />
+          ))}
+        </section>
+      ) : null}
     </>
   );
 }

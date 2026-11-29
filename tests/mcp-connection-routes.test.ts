@@ -2,7 +2,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerMcpConnectionRoutes } from "../routes/mcpConnections.js";
@@ -59,7 +59,7 @@ async function withApp(run: (base: string) => Promise<void>) {
   const app = express();
   app.use(express.json());
   const ctx = {
-    config: { mcp: { enabledProviders: ["runway", "higgsfield"], tokenDir: dir } },
+    config: { mcp: { enabledProviders: ["runway", "higgsfield"], tokenDir: dir, snapshotDir: dir } },
     serverActualPort: 4546,
     mcpConnectionManager: fakeManager,
   };
@@ -175,4 +175,51 @@ test("models endpoint returns canonical typed errors", async () => withApp(async
   assert.equal(upstream.status, 502);
   assert.equal(((await upstream.json()) as { error: { code: string } }).error.code, "MCP_UPSTREAM_ERROR");
   fakeManager.toolBehavior = "pages";
+}));
+
+test("connection lifecycle routes invalidate the provider model catalog cache", async () => withApp(async (base) => {
+  clearModelsCatalogCache();
+  fakeManager.toolCalls = [];
+  fakeManager.toolBehavior = "pages";
+
+  assert.equal((await fetch(`${base}/api/mcp/providers/higgsfield/models`)).status, 200);
+  assert.equal(fakeManager.toolCalls.length, 2);
+  // Second fetch is served from cache.
+  assert.equal((await fetch(`${base}/api/mcp/providers/higgsfield/models`)).status, 200);
+  assert.equal(fakeManager.toolCalls.length, 2);
+
+  // /connect invalidates cache -> next /models hits models_explore again.
+  await fetch(`${base}/api/mcp/providers/higgsfield/connect`, { method: "POST" });
+  assert.equal((await fetch(`${base}/api/mcp/providers/higgsfield/models`)).status, 200);
+  assert.equal(fakeManager.toolCalls.length, 4);
+
+  // /refresh invalidates cache.
+  await fetch(`${base}/api/mcp/providers/higgsfield/refresh`, { method: "POST" });
+  assert.equal((await fetch(`${base}/api/mcp/providers/higgsfield/models`)).status, 200);
+  assert.equal(fakeManager.toolCalls.length, 6);
+
+  // DELETE /connection invalidates cache.
+  await fetch(`${base}/api/mcp/providers/higgsfield/connection`, { method: "DELETE" });
+  assert.equal((await fetch(`${base}/api/mcp/providers/higgsfield/models`)).status, 200);
+  assert.equal(fakeManager.toolCalls.length, 8);
+
+  // OAuth callback invalidates runway cache so fresh snapshot models appear immediately.
+  const firstRunway = await (await fetch(`${base}/api/mcp/providers/runway/models`)).json() as { models: { video: Array<{ id: string }> } };
+  assert.equal(firstRunway.models.video.some((m) => m.id === "seedance-2.5"), false);
+  writeFileSync(join(dir, "runway.json"), JSON.stringify({
+    provenance: {
+      provider: "runway", endpoint: "https://mcp.runwayml.com/mcp",
+      fetchedAt: "2026-11-29T00:00:00.000Z", entitlementTag: "user-oauth-account",
+      originalHash: "sha256:1", sanitizedHash: "sha256:2",
+    },
+    tools: [{
+      name: "generate_video",
+      inputSchema: { type: "object", properties: { model: { type: "string", enum: ["seedance-2", "seedance-2.5"] } } },
+    }],
+  }));
+  assert.equal((await fetch(`${base}/api/mcp/oauth/callback?state=good-state&code=x`)).status, 200);
+  const refreshedRunway = await (await fetch(`${base}/api/mcp/providers/runway/models`)).json() as { models: { video: Array<{ id: string }> } };
+  assert.equal(refreshedRunway.models.video.some((m) => m.id === "seedance-2.5"), true);
+  rmSync(join(dir, "runway.json"), { force: true });
+  clearModelsCatalogCache();
 }));

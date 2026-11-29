@@ -52,6 +52,15 @@
   color: var(--text-dim);
   font-size: 12px;
 }
+.key-status-ok {
+  color: var(--green);
+}
+.key-status-warn {
+  color: var(--amber);
+}
+.key-status-error {
+  color: var(--red);
+}
 .key-controls label {
   color: var(--text-muted);
   font-size: 12px;

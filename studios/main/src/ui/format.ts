@@ -4,8 +4,9 @@ import {
   type CatalogRoute,
   type MediaPrice,
   type MediaTask,
+  type RouteKind,
 } from "@ima2/studio-kit";
-import { getLocale, messages, tr } from "../i18n.ts";
+import { getLocale, messages, tr, type Locale } from "../i18n.ts";
 
 const TASKS = messages<MediaTask>(
   {
@@ -52,6 +53,7 @@ const M = messages(
   {
     from: "from {price}",
     none: "No published price",
+    account: "Account credits",
     justNow: "just now",
     min: "{n} min ago",
     hour: "{n} h ago",
@@ -67,6 +69,7 @@ const M = messages(
   {
     from: "{price}부터",
     none: "공개 가격 없음",
+    account: "계정 크레딧",
     justNow: "방금",
     min: "{n}분 전",
     hour: "{n}시간 전",
@@ -80,6 +83,40 @@ const M = messages(
     character: "자",
   },
 );
+
+const ROUTE_KINDS = messages<RouteKind>(
+  {
+    direct: "direct",
+    aggregator: "aggregator",
+    local: "this computer, no provider charge",
+    mcp: "MCP",
+  },
+  {
+    direct: "직접 연결",
+    aggregator: "중개 서비스",
+    local: "이 컴퓨터에서 실행, 요금 없음",
+    mcp: "MCP",
+  },
+);
+
+const ROUTE_META = messages(
+  {
+    mcpConnected: "MCP · Account credits",
+    mcpDisconnected: "MCP · Not connected",
+  },
+  {
+    mcpConnected: "MCP · 계정 크레딧",
+    mcpDisconnected: "MCP · 연결 필요",
+  },
+);
+
+export function routeKindLabel(route: RouteKind, lang: Locale = getLocale()): string {
+  return ROUTE_KINDS[lang][route] ?? route;
+}
+
+export function mcpRouteMeta(route: Pick<CatalogRoute, "keyConfigured">): string {
+  return tr(ROUTE_META, route.keyConfigured ? "mcpConnected" : "mcpDisconnected");
+}
 
 export function taskLabel(task: MediaTask): string {
   return TASKS[getLocale()][task] ?? task;
@@ -100,6 +137,7 @@ export function fromPrice(routes: readonly CatalogRoute[]): string | null {
 }
 
 export function routePrice(route: CatalogRoute): string {
+  if (route.route === "mcp" && route.pricing.length === 0) return tr(M, "account");
   if (route.pricing.length === 0) return tr(M, "none");
   const cheapest = route.pricing.reduce((min, price) => (price.usd < min.usd ? price : min));
   return route.pricing.length > 1 ? tr(M, "from", { price: perUnit(cheapest) }) : perUnit(cheapest);

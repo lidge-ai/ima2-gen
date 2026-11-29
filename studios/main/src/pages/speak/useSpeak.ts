@@ -49,7 +49,7 @@ export function useSpeak(catalog: Catalog, requested: string | undefined) {
   const priced = route ?? (choice.kind === "needs-key" ? choice.route : undefined);
   const billed = seconds(form, state);
   // The server prices the job for the billed length of the uploads; a local run needs no length.
-  const quotable = model && form && priced && (billed !== null || priced.route === "local");
+  const quotable = model && form && priced && (billed !== null || priced.route === "local" || priced.route === "mcp");
   const quote = useServerQuote(quotable ? { ...toBody(model, form, state, priced.providerId), ...(billed !== null ? { durationSec: billed } : {}) } : null);
   const cost = quoteText(quote);
   const missing = problem(model, form, state);

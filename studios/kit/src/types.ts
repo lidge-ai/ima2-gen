@@ -24,20 +24,44 @@ export type {
   MediaInputRequirement, MediaInputRole, MediaKind, MediaModelSpec, MediaOptionSpec, MediaPrice, MediaProviderError, MediaTask, MediaTaskFieldName, MediaTaskFields, MediaVoice,
 };
 
-/** One adapter that can run a model: a direct maker API, an aggregator, or the user's own machine ("local"). */
+export type RouteKind = "direct" | "aggregator" | "local" | "mcp";
+
+export type McpConnectionState = "disconnected" | "connecting" | "auth_required" | "connected" | "offline" | "error";
+
+export interface McpProviderStatus {
+  provider: string;
+  state: McpConnectionState;
+  authorizationUrl?: string;
+  detail?: string;
+  toolCount?: number;
+  connectedAt?: string;
+}
+
+export interface McpProviderInfo {
+  id: string;
+  endpoint: string;
+  enabled: boolean;
+  executable?: boolean;
+  lockReason?: string;
+  status: McpProviderStatus;
+}
+
+/** One adapter that can run a model: a direct maker API, an aggregator, the user's own machine ("local"), or a connected MCP account ("mcp"). */
 export interface CatalogRoute {
   providerId: string;
-  route: "direct" | "aggregator" | "local";
+  route: RouteKind;
   label: string;
   upstreamId: string;
   pricing: readonly MediaPrice[];
   docsUrl: string;
-  /** True when the server holds a usable key for this provider, or the route needs none. Never the key itself. */
+  /** True when the server holds a usable key for this provider, an active MCP connection, or the route needs none. Never the key itself. */
   keyConfigured: boolean;
   /** Tasks this route serves; a route may serve fewer than the model lists. Absent on older servers. */
   tasks?: readonly MediaTask[];
   /** The route needs no key: screens must not ask for one or list it among keys. */
   keyless?: boolean;
+  /** MCP provider id when route === "mcp". */
+  mcpProvider?: string;
 }
 
 /** GET /api/media/voices: the voices a route with a "voice" option can use. */
@@ -68,13 +92,17 @@ export interface CatalogModel {
 export interface CatalogProvider {
   id: string;
   label: string;
-  route: "direct" | "aggregator" | "local";
+  route: RouteKind;
   keyVocabulary: string;
   consoleUrl: string;
   keyPrefix?: string;
   keyConfigured: boolean;
   keyless?: boolean;
   extraFields?: readonly { name: string; secret: boolean; required: boolean }[];
+  mcpProvider?: string;
+  mcpState?: McpConnectionState;
+  mcpExecutable?: boolean;
+  mcpLockReason?: string;
 }
 
 export interface Catalog {
@@ -93,7 +121,7 @@ export interface LocalRunEstimate {
 
 /** The server's estimate for one media request (POST /api/media/estimate). */
 export interface MediaEstimateResult {
-  route: "direct" | "aggregator" | "local";
+  route: RouteKind;
   /** Null when no single price applies, or when a local run may be billed by a paid node. */
   usd: number | null;
   /** The server's answer in full (lib/providers/media/priceQuote.ts): every screen shows this, never its own pick. */
@@ -115,7 +143,9 @@ export type MediaQuote =
   | { state: "unpriced" }
   | { state: "unknown" }
   /** The route runs on the person's own machine: no provider price. */
-  | { state: "local" };
+  | { state: "local" }
+  /** Billed to the person's connected account credits (MCP). */
+  | { state: "account" };
 
 export interface KeyStatus {
   keyVocabulary: string;
