@@ -70,16 +70,17 @@ async function estimate(base: string, body: object) {
   return { status: response.status, body: await response.json() };
 }
 
-test("tools route publishes version 1 and all 14 descriptors", async () => {
+test("tools route publishes version 1 and all 18 descriptors", async () => {
   await withApp(async (base) => {
     const response = await fetch(`${base}/api/media/tools`);
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.version, 1);
-    assert.equal(body.tools.length, 14);
+    assert.equal(body.tools.length, 18);
     assert.deepEqual(body.tools.map((tool: { name: string }) => tool.name), [
       "media_catalog", "media_keys_status", "media_estimate", "media_submit", "media_job_status",
       "media_wait", "media_jobs", "media_cancel", "media_result", "media_history",
+      "media_mcp_status", "media_mcp_connect", "media_actions", "media_action",
       "workflow_list", "workflow_schema", "workflow_estimate", "workflow_run",
     ]);
   });

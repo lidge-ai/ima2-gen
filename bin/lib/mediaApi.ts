@@ -211,3 +211,52 @@ export async function workflowRun(base: string, id: string, values: Dict, select
   return submit(base, `/api/workflows/${enc(id)}`, { values: uploaded, selection }, options, true);
 }
 export function tools(base: string) { return call<Dict>(base, "/api/media/tools"); }
+async function callMcpState(base: string, path: string, options?: RequestOptions): Promise<Dict> {
+  try { return await request<Dict>(base, path, options); } catch (error) {
+    const body = (error as { body?: unknown } | null)?.body;
+    if (body && typeof body === "object" && !Array.isArray(body)) {
+      const status = (body as Dict).status;
+      if (status && typeof status === "object" && !Array.isArray(status)) return body as Dict;
+    }
+    throw toMediaApiError(error);
+  }
+}
+export function mcpProviders(base: string) { return call<Dict>(base, "/api/mcp/providers"); }
+export function mcpStatus(base: string, id: string) { return callMcpState(base, `/api/mcp/providers/${enc(id)}/status`); }
+export function mcpConnect(base: string, id: string) { return callMcpState(base, `/api/mcp/providers/${enc(id)}/connect`, { method: "POST", body: {} }); }
+export function mcpRefresh(base: string, id: string) { return callMcpState(base, `/api/mcp/providers/${enc(id)}/refresh`, { method: "POST", body: {} }); }
+export function mcpDisconnect(base: string, id: string) { return callMcpState(base, `/api/mcp/providers/${enc(id)}/connection`, { method: "DELETE" }); }
+export function mcpModels(base: string, id: string) { return call<Dict>(base, `/api/mcp/providers/${enc(id)}/models`); }
+export function mediaActions(base: string, provider?: string) {
+  return call<Dict>(base, `/api/media/actions${provider ? `?provider=${enc(provider)}` : ""}`);
+}
+export async function submitMediaAction(base: string, body: Dict, options: Partial<SubmitOptions> = {}): Promise<Dict> {
+  checkAbort(options.signal);
+  const explicitId = options.requestId ?? (typeof body.requestId === "string" && body.requestId ? body.requestId : undefined);
+  const id = explicitId ?? `media_${randomUUID()}`;
+  if (explicitId) await ensureRequestIdUnused(base, id, options.signal);
+  checkAbort(options.signal);
+  const payload: Dict = { ...body, requestId: id };
+  if (Array.isArray(payload.inputs)) payload.inputs = await uploadInputs(base, payload.inputs as Input[], options.signal);
+  checkAbort(options.signal);
+  if (!options.wait) {
+    const response = await post<Dict>(base, "/api/media/actions", payload);
+    checkAbort(options.signal);
+    return response;
+  }
+  let stream: Awaited<ReturnType<typeof openMediaSse>>;
+  try { stream = await openMediaSse(base, options.signal); } catch (error) { checkAbort(options.signal); throw error; }
+  try {
+    checkAbort(options.signal);
+    const response = await post<Dict>(base, "/api/media/actions", payload);
+    checkAbort(options.signal);
+    if (response.sync === true) return response;
+    const jobId = typeof response.requestId === "string" && response.requestId ? response.requestId : id;
+    const waitOpts: WaitOptions = {
+      timeoutMs: options.timeoutMs ?? 600_000,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.onEvent ? { onEvent: options.onEvent } : {}),
+    };
+    return await waitForJob(stream, jobId, waitOpts);
+  } finally { stream.close(); }
+}

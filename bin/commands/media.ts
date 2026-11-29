@@ -10,17 +10,22 @@ import { keyCommand } from "../lib/media/keysCmd.js";
 import { jobCommand } from "../lib/media/jobCmd.js";
 import { workflowInput } from "../lib/media/workflowCmd.js";
 import { studioCommand } from "../lib/media/studioCmd.js";
+import { mcpCommand, printMcp } from "../lib/media/mcpCmd.js";
+import { actionCommand, actionsCommand, printActions } from "../lib/media/actionCmd.js";
 
 const HELP = `ima2 media models [--kind image|video|audio] [--vendor V] [--task T] [--model ID] [--adapter ID] [--keyed] [--max-usd N] [--json]
 ima2 media estimate --model ID --task TASK [run options] [--price-variant V] [--json]
 ima2 media run --model ID --task TASK [--prompt TEXT] [--adapter ID] [--duration N] [--resolution R] [--quality Q] [--aspect A] [--seed N] [--audio|--no-audio] [--negative TEXT] [--count N] [--input role=path|https-url|filename]... [--mask-convention vendor|repaint-white] [--vendor-option key=value]... [--vendor-json JSON] [--request-id ID] [--no-wait] [--quiet] [--out DIR] [--json]
 ima2 media status ID | wait ID [--timeout SEC] | result ID [--out DIR] | jobs [--all] | cancel ID
 ima2 media keys | keys set VOCABULARY (--key-stdin | --stdin-json) [--extra name=value]... | keys validate VOCABULARY [--key-stdin | --stdin-json] [--extra name=value]... | keys delete VOCABULARY [--yes]
+ima2 media mcp [status [PROVIDER]] | mcp connect PROVIDER [--no-open] [--wait] [--timeout SEC] | mcp refresh PROVIDER | mcp disconnect PROVIDER [--yes] | mcp models PROVIDER
+ima2 media actions [--provider runway|higgsfield] [--json]
+ima2 media action ID [--input role=path|https-url|filename]... [--param key=value]... [--params-json JSON] [--request-id ID] [--no-wait] [--quiet] [--out DIR] [--json]
 ima2 media workflows | workflow ID --schema | workflow ID [--input name=value]... [--slot-model slot=model]... [--slot-route slot=route]... [--estimate] [--request-id ID] [--no-wait] [--quiet] [--out DIR]
 ima2 media studios | studio open NAME [--no-open] | studio default NAME
 ima2 media tools
 All commands accept --server URL and --json. Secrets are read from stdin only and never printed; --extra takes non-secret fields only.
-Billed: run, and workflow without --estimate. --max-usd on models filters by the cheapest published price; it is not a spending limit.`;
+Billed: run, billed action, and workflow without --estimate. --max-usd on models filters by the cheapest published price; it is not a spending limit.`;
 const boolean = { type: "boolean" }, string = { type: "string" }, repeat = { type: "string", repeatable: true };
 const FLAGS: Record<string, FlagDef> = { server: string, json: boolean, help: { ...boolean, short: "h" }, kind: string,
   model: string, task: string, prompt: string, adapter: string, duration: string, resolution: string, quality: string, aspect: string,
@@ -28,7 +33,7 @@ const FLAGS: Record<string, FlagDef> = { server: string, json: boolean, help: { 
   "vendor-option": repeat, "no-wait": boolean, out: string, all: boolean, estimate: boolean, "key-stdin": boolean, extra: repeat,
   vendor: string, keyed: boolean, "max-usd": string, "price-variant": string, "vendor-json": string, "request-id": string, "mask-convention": string,
   quiet: boolean, timeout: string, "stdin-json": boolean, yes: boolean, schema: boolean, "slot-model": repeat, "slot-route": repeat,
-  "no-open": boolean };
+  "no-open": boolean, wait: boolean, provider: string, param: repeat, "params-json": string };
 const RUN_FLAGS = "model task prompt adapter duration resolution quality aspect seed audio no-audio negative count input vendor-option mask-convention".split(" ");
 const LEGACY = "kind model task prompt adapter duration resolution quality aspect seed audio no-audio negative count input vendor-option no-wait out all estimate key-stdin extra".split(" ");
 const ALLOWED: Record<string, string[]> = {
@@ -37,12 +42,19 @@ const ALLOWED: Record<string, string[]> = {
   workflow: [...LEGACY, "schema", "slot-model", "slot-route", "request-id", "quiet"],
   estimate: [...RUN_FLAGS, "price-variant", "vendor-json"], status: [], wait: ["timeout"], result: ["out"],
   studios: [], studio: ["no-open"], tools: [],
+  mcp: ["no-open", "wait", "timeout", "yes"],
+  actions: ["provider"],
+  action: ["input", "param", "params-json", "request-id", "no-wait", "quiet", "out"],
 };
 function validate(argv: string[], args: ParsedArgs): void {
   if (args._unknown.length) throw new Error(`Unknown option: ${args._unknown.join(", ")}`);
   if (argv.some((arg) => arg.startsWith("--yes="))) throw new Error("--yes does not take a value");
   const sub = args.positional[0] ?? "";
   if (sub === "keys" && args.yes && args.positional[1] !== "delete") throw new Error("--yes requires keys delete");
+  if (sub === "mcp" && args.yes && args.positional[1] !== "disconnect") throw new Error("--yes requires mcp disconnect");
+  if (sub === "mcp" && (args.wait || args["no-open"] || args.timeout !== undefined) && args.positional[1] !== "connect") {
+    throw new Error("--wait, --no-open, and --timeout require mcp connect");
+  }
   for (const flag of args._present) if (!["server", "json", "help", ...(ALLOWED[sub] ?? [])].includes(flag)) throw new Error(`Invalid --${flag} for ${sub}`);
 }
 async function workflow(base: string, id: string, args: ParsedArgs): Promise<unknown> {
@@ -74,6 +86,9 @@ async function execute(base: string, args: ParsedArgs): Promise<unknown> {
   if (sub === "cancel" && id) return cancel(base, id);
   if (["status", "wait", "result"].includes(sub ?? "") && id) return jobCommand(base, sub!, id, args);
   if (sub === "keys") return keyCommand(base, args);
+  if (sub === "mcp") return mcpCommand(base, args);
+  if (sub === "actions") return actionsCommand(base, args);
+  if (sub === "action") return actionCommand(base, args);
   if (sub === "workflows") return workflows(base);
   if (sub === "workflow" && id) return workflow(base, id, args);
   if (sub === "studios") return studioCommand(base, args);
@@ -104,6 +119,8 @@ export default async function mediaCmd(argv: string[]): Promise<void> {
     const result = await execute(server.base, args) as Dict;
     if (args.json) json(result);
     else if (args.positional[0] === "models") printModels(result);
+    else if (args.positional[0] === "mcp") printMcp(result);
+    else if (args.positional[0] === "actions") printActions(result);
     else if (args.positional[0] === "workflow" && args.schema) await printSchema(server.base, args.positional[1]!, result);
     else if (args.positional[0] === "studio" && args.positional[1] === "open") out(String(result.url));
     else if (args.positional[0] === "studios") {

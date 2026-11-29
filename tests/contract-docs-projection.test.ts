@@ -28,7 +28,7 @@ test("media MCP table projects all descriptors", () => {
   const section = content.slice(content.indexOf(start) + start.length, content.indexOf(end));
   const rows = section.split("\n").filter((line) => line.startsWith("| `"));
   const descriptors = buildMediaToolDescriptors(WORKFLOWS);
-  assert.equal(descriptors.length, 14);
+  assert.equal(descriptors.length, 18);
   assert.equal(rows.length, descriptors.length);
   for (const descriptor of descriptors) {
     const row = rows.find((line) => line.startsWith(`| \`${descriptor.name}\` |`));
