@@ -408,7 +408,7 @@ test("MCP server dispatches media_mcp_status, media_mcp_connect, media_actions, 
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
     try {
       const toolsList = await client.listTools();
-      assert.equal(toolsList.tools.length, 18);
+      assert.equal(toolsList.tools.length, 20);
 
       const allStatus = await client.callTool({ name: "media_mcp_status", arguments: {} });
       assert.equal(allStatus.isError, undefined, JSON.stringify(allStatus));

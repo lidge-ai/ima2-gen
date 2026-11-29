@@ -8,7 +8,7 @@ import { WORKFLOWS } from "../lib/workflows/index.ts";
 import { buildMediaToolDescriptors, mediaInputSchema, workflowValuesSchema } from "../lib/providers/media/toolSchema.ts";
 
 const names = [
-  "media_catalog", "media_keys_status", "media_estimate", "media_submit", "media_job_status",
+  "media_catalog", "media_keys_status", "media_providers", "media_provider_test", "media_estimate", "media_submit", "media_job_status",
   "media_wait", "media_jobs", "media_cancel", "media_result", "media_history",
   "media_mcp_status", "media_mcp_connect", "media_actions", "media_action",
   "workflow_list", "workflow_schema", "workflow_estimate", "workflow_run",
@@ -54,14 +54,14 @@ test("tool inventory, billing, descriptions, and annotations are explicit", () =
   assert.deepEqual(tools.map((tool) => tool.name), names);
   assert.deepEqual(tools.filter((tool) => tool.billed).map((tool) => tool.name), ["media_submit", "media_action", "workflow_run"]);
   const reads = new Set([
-    "media_catalog", "media_keys_status", "media_estimate", "media_job_status", "media_wait",
+    "media_catalog", "media_keys_status", "media_providers", "media_provider_test", "media_estimate", "media_job_status", "media_wait",
     "media_jobs", "media_history", "media_mcp_status", "media_actions", "workflow_list", "workflow_schema",
   ]);
   for (const tool of tools) {
     assert.match(tool.name, /^[a-z][a-z0-9_]*$/);
     assert.deepEqual(tool.annotations, {
       readOnlyHint: reads.has(tool.name), destructiveHint: tool.name === "media_cancel",
-      idempotentHint: !tool.billed, openWorldHint: tool.billed || tool.name === "media_cancel" || tool.name === "media_mcp_connect",
+      idempotentHint: !tool.billed, openWorldHint: tool.billed || tool.name === "media_cancel" || tool.name === "media_mcp_connect" || tool.name === "media_provider_test",
     }, tool.name);
     if (tool.billed) {
       assert.ok(tool.description.startsWith(prefix), tool.name);
@@ -242,17 +242,21 @@ test("schema admits syntax that only server-side resolution can reject", async (
 });
 
 test("tool argument bounds, required handles, and output properties match their contracts", () => {
-  for (const name of ["media_keys_status", "workflow_list"]) {
+  for (const name of ["media_keys_status", "media_providers", "workflow_list"]) {
     const schema = descriptor(name).inputSchema;
     assert.equal(check(schema, {}), true, name);
     assert.equal(check(schema, { extra: 1 }), false, name);
   }
+  assert.equal(check(descriptor("media_provider_test").inputSchema, { id: "my-proxy" }), true);
+  assert.equal(check(descriptor("media_provider_test").inputSchema, { id: "Bad ID!" }), false);
+  assert.equal(check(descriptor("media_provider_test").inputSchema, {}), false);
   for (const name of ["media_job_status", "media_wait", "media_cancel", "media_result", "media_action", "workflow_run"]) {
     assert.ok((descriptor(name).inputSchema.required ?? []).includes("requestId"), name);
   }
   assert.equal(check(descriptor("media_mcp_status").inputSchema, {}), true);
   assert.equal(check(descriptor("media_mcp_status").inputSchema, { provider: "runway" }), true);
-  assert.equal(check(descriptor("media_mcp_status").inputSchema, { provider: "unknown" }), false);
+  assert.equal(check(descriptor("media_mcp_status").inputSchema, { provider: "custom-mcp" }), true);
+  assert.equal(check(descriptor("media_mcp_status").inputSchema, { provider: "Not Valid!" }), false);
   assert.equal(check(descriptor("media_mcp_connect").inputSchema, { provider: "higgsfield", action: "refresh" }), true);
   assert.equal(check(descriptor("media_mcp_connect").inputSchema, {}), false);
   assert.equal(check(descriptor("media_actions").inputSchema, { provider: "runway" }), true);
@@ -263,16 +267,20 @@ test("tool argument bounds, required handles, and output properties match their 
   const submit = descriptor("media_submit").inputSchema;
   const request = { ...base, requestId: "job:1" };
   assert.equal(check(submit, request), true);
+  assert.equal(check(submit, { ...request, policy: "cheapest" }), true);
+  assert.equal(check(submit, { ...request, policy: "fastest" }), false);
   assert.equal(check(submit, { ...request, requestId: "bad id" }), false);
   assert.equal(check(submit, { ...request, requestId: "x".repeat(129) }), false);
   assert.equal(check(submit, { ...request, timeoutSec: 600 }), true);
   assert.equal(check(submit, { ...request, timeoutSec: 601 }), false);
   assert.equal(check(descriptor("media_wait").inputSchema, { requestId: "id", timeoutSec: 60 }), true);
   assert.equal(check(descriptor("media_wait").inputSchema, { requestId: "id", timeoutSec: 61 }), false);
-  assert.equal(check(descriptor("media_catalog").inputSchema, { keyed: true, maxUsd: 0.1 }), true);
+  assert.equal(check(descriptor("media_catalog").inputSchema, { keyed: true, maxUsd: 0.1, policy: "subscription-first" }), true);
+  assert.equal(check(descriptor("media_catalog").inputSchema, { policy: "invalid" }), false);
   assert.equal(check(descriptor("media_jobs").inputSchema, { all: "yes" }), false);
   const estimate = descriptor("media_estimate").inputSchema;
-  assert.equal(check(estimate, { ...base, priceVariant: "x" }), true);
+  assert.equal(check(estimate, { ...base, priceVariant: "x", policy: "direct-first" }), true);
+  assert.equal(check(estimate, { ...base, policy: "invalid" }), false);
   assert.equal(check(estimate, { ...base, priceVariant: "x".repeat(201) }), false);
   for (const [name, properties] of [
     ["media_submit", ["requestId", "model", "adapter", "status", "outputs"]],
