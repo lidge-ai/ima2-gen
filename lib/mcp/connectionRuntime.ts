@@ -1,14 +1,19 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { legacyEndpointForProvider, type ServerOAuthProvider } from "./oauthProvider.js";
+import type { CustomMcpProviderConfig, McpProviderDescriptor } from "./providerRegistry.js";
 import { inspectTokenRecord, type McpTokenInspection } from "./tokenStore.js";
 import type { McpConnectionStatus } from "./types.js";
+import { resolvePolymorphicSecret } from "../providers/media/custom/store.js";
+
+export type McpTransport = StreamableHTTPClientTransport | StdioClientTransport;
 
 export interface ProviderSession {
   state: McpConnectionStatus["state"];
   client?: Client | undefined;
-  transport?: StreamableHTTPClientTransport | undefined;
+  transport?: McpTransport | undefined;
   authorizationUrl?: string | undefined;
   detail?: string | undefined;
   connectedAt?: string | undefined;
@@ -29,12 +34,50 @@ export interface McpConnectionManagerOptions {
   enabledProviders: string[];
   tokenDir: string;
   getOrigin: () => string;
+  getCustomProviders?: () => readonly CustomMcpProviderConfig[];
+  env?: Readonly<Record<string, string | undefined>>;
   now?: () => number;
   pendingAuthTtlMs?: number | undefined;
   restoreTimeoutMs?: number | undefined;
   reconnectDelayMs?: number | undefined;
   transportFactory?: (endpoint: string, authProvider: ServerOAuthProvider) => StreamableHTTPClientTransport;
+  customTransportFactory?: (
+    descriptor: CustomMcpProviderConfig,
+    authProvider?: ServerOAuthProvider,
+  ) => McpTransport;
   clientFactory?: () => Client;
+}
+
+export function isOAuthDescriptor(descriptor: McpProviderDescriptor): boolean {
+  if (!descriptor.custom) return true;
+  return descriptor.transport === "http" && descriptor.authMode === "oauth";
+}
+
+export function createDirectCustomTransport(
+  cfg: CustomMcpProviderConfig,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): McpTransport {
+  if (cfg.transport === "stdio") {
+    const childEnv: Record<string, string> = { ...getDefaultEnvironment() };
+    for (const [k, rawVal] of Object.entries(cfg.env ?? {})) {
+      const resolved = resolvePolymorphicSecret(rawVal, env);
+      if (resolved.value !== undefined) childEnv[k] = resolved.value;
+    }
+    return new StdioClientTransport({
+      command: cfg.command!,
+      args: [...(cfg.args ?? [])],
+      env: childEnv,
+    });
+  }
+  const headers: Record<string, string> = {};
+  if (cfg.authMode === "bearer") {
+    const resolved = resolvePolymorphicSecret(cfg.bearerToken, env);
+    if (resolved.value) headers["Authorization"] = "Bearer " + resolved.value;
+  }
+  return new StreamableHTTPClientTransport(
+    new URL(cfg.endpoint!),
+    Object.keys(headers).length > 0 ? { requestInit: { headers } } : {},
+  );
 }
 
 export function publicStatus(provider: string, session?: ProviderSession): McpConnectionStatus {

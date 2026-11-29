@@ -15,6 +15,7 @@ const CLOSED_ANY_METHOD: readonly RegExp[] = [
   /^\/api\/admin(\/|$)/,
   /^\/api\/mcp(\/|$)/,
   /^\/api\/comfy(\/|$)/,
+  /^\/api\/media\/providers(\/|$)/,
   /^\/api\/history\/import-local$/,
   /^\/api\/prompts\/import\/folder-/,
 ];

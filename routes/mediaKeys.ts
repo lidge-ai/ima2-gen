@@ -4,6 +4,7 @@ import { LEGACY_KEY_VOCABULARIES, mediaKeyVocabularies, readConfigFileSafe, reso
 import { redactSecrets } from "../lib/providers/media/redact.js";
 import { loadVendorLogos, type VendorLogos } from "../lib/providers/media/vendorAssets.js";
 import { getMediaRegistry, type MediaRegistry } from "../lib/providers/media/registry.js";
+import { resolveMediaRegistry } from "../lib/providers/media/custom/resolve.js";
 import { updateConfigFileAtomic } from "../lib/configFileStore.js";
 import type { RuntimeContext } from "../lib/runtimeContext.js";
 
@@ -34,16 +35,17 @@ export function mediaVocabularyAdapter(vocabulary: string, options: MediaKeyRout
   return mediaKeyVocabularies(registryOf(options).listAdapters()).get(vocabulary);
 }
 
-function adaptersFor(vocabulary: string, options: MediaKeyRouteOptions): string[] {
-  return registryOf(options).listAdapters().filter((a) => a.credential.keyVocabulary === vocabulary).map((a) => a.id);
+function adaptersFor(vocabulary: string, registry: MediaRegistry): string[] {
+  return registry.listAdapters().filter((a) => a.credential.keyVocabulary === vocabulary).map((a) => a.id);
 }
 
 /** Status entries for media vocabularies, merged into GET /api/keys/status. */
 export async function mediaKeyStatuses(ctx: RuntimeContext, options: MediaKeyRouteOptions = {}): Promise<Record<string, unknown>> {
   const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
+  const registry = resolveMediaRegistry(registryOf(options), fileConfig, { webAccess: Boolean(ctx.webAccess) });
   const env = options.env ?? process.env;
   const out: Record<string, unknown> = {};
-  for (const [vocabulary, adapter] of mediaKeyVocabularies(registryOf(options).listAdapters())) {
+  for (const [vocabulary, adapter] of mediaKeyVocabularies(registry.listAdapters())) {
     // The legacy six already report themselves; their extra fields are listed by /api/keys/vocabulary.
     if (isLegacy(vocabulary)) continue;
     const r = resolveMediaCredential(adapter.credential, { env, fileConfig });
@@ -54,14 +56,14 @@ export async function mediaKeyStatuses(ctx: RuntimeContext, options: MediaKeyRou
     const ready = Boolean(r.apiKey) && r.missingExtra.length === 0;
     out[vocabulary] = {
       configured: ready, source: r.source, valid: ready, maskedKey: r.apiKey ? maskKey(r.apiKey) : null,
-      media: true, label: adapter.label, consoleUrl: adapter.credential.consoleUrl, extraFields: fields, adapters: adaptersFor(vocabulary, options),
+      media: true, label: adapter.label, consoleUrl: adapter.credential.consoleUrl, extraFields: fields, adapters: adaptersFor(vocabulary, registry),
     };
   }
   return out;
 }
 
-function vocabularyList(options: MediaKeyRouteOptions, logos: VendorLogos) {
-  return [...mediaKeyVocabularies(registryOf(options).listAdapters())].map(([vocabulary, adapter]) => ({
+function vocabularyList(registry: MediaRegistry, logos: VendorLogos) {
+  return [...mediaKeyVocabularies(registry.listAdapters())].map(([vocabulary, adapter]) => ({
     vocabulary,
     label: adapter.label,
     logo: logos.find(vocabulary) ?? logos.forAdapter(adapter),
@@ -70,7 +72,7 @@ function vocabularyList(options: MediaKeyRouteOptions, logos: VendorLogos) {
     keyPrefix: adapter.credential.keyPrefix ?? null,
     envVars: adapter.credential.envVars,
     extraFields: (adapter.credential.extraFields ?? []).map((f) => ({ name: f.name, envVar: f.envVar, secret: f.secret, required: f.required })),
-    adapters: adaptersFor(vocabulary, options),
+    adapters: adaptersFor(vocabulary, registry),
   }));
 }
 
@@ -177,16 +179,22 @@ async function validateMediaKey(ctx: RuntimeContext, adapter: MediaProviderAdapt
 /** Routes that do not collide with routes/keys.ts's /api/keys/:provider handlers. */
 export function registerMediaKeyRoutes(app: Express, ctx: RuntimeContext, options: MediaKeyRouteOptions = {}) {
   app.get("/api/keys/vocabulary", async (_req: Request, res: Response) => {
-    res.json({ vocabularies: vocabularyList(options, await loadVendorLogos(ctx.rootDir)) });
+    const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
+    const registry = resolveMediaRegistry(registryOf(options), fileConfig, { webAccess: Boolean(ctx.webAccess) });
+    res.json({ vocabularies: vocabularyList(registry, await loadVendorLogos(ctx.rootDir)) });
   });
   app.post("/api/keys/:vocabulary/validate", async (req: Request<{ vocabulary: string }>, res: Response) => {
-    const adapter = mediaKeyVocabularies(registryOf(options).listAdapters()).get(req.params.vocabulary);
+    const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
+    const registry = resolveMediaRegistry(registryOf(options), fileConfig, { webAccess: Boolean(ctx.webAccess) });
+    const adapter = mediaKeyVocabularies(registry.listAdapters()).get(req.params.vocabulary);
     if (!adapter) return fail(res, 400, "INVALID_PROVIDER", "Invalid provider");
     return validateMediaKey(ctx, adapter, req.params.vocabulary, req.body, res, options);
   });
   // Extra fields alone (region, endpoint id), for any vocabulary including the legacy six.
   app.put("/api/keys/:vocabulary/extra", async (req: Request<{ vocabulary: string }>, res: Response) => {
-    const adapter = mediaKeyVocabularies(registryOf(options).listAdapters()).get(req.params.vocabulary);
+    const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
+    const registry = resolveMediaRegistry(registryOf(options), fileConfig, { webAccess: Boolean(ctx.webAccess) });
+    const adapter = mediaKeyVocabularies(registry.listAdapters()).get(req.params.vocabulary);
     if (!adapter) return fail(res, 400, "INVALID_PROVIDER", "Invalid provider");
     const extra = readExtra(req.body?.extra, adapter);
     if (typeof extra === "string") return fail(res, 400, "INVALID_EXTRA", extra);
