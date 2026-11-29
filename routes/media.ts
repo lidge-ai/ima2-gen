@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { MediaKind } from "../lib/providers/media/contract.js";
 import { buildMediaCatalog } from "../lib/providers/media/catalog.js";
-import { MediaKeySnapshot } from "../lib/providers/media/credentials.js";
+import { MediaKeySnapshot, readConfigFileSafe } from "../lib/providers/media/credentials.js";
+import { resolveMediaRegistry } from "../lib/providers/media/custom/resolve.js";
 import { MediaJobError, mediaErrorBody } from "../lib/providers/media/errors.js";
 import { storeMediaInput } from "../lib/providers/media/inputs.js";
 import { billedInputSeconds, withBilledLength } from "../lib/providers/media/inputLength.js";
@@ -49,6 +50,13 @@ export function mediaRunnerDeps(ctx: RuntimeContext, overrides: Partial<MediaRun
     return { ...rest, registry: deps.registry.withoutHostSessions() };
   }
   return deps;
+}
+
+export async function resolveMediaRunnerDeps(ctx: RuntimeContext, overrides: Partial<MediaRunnerDeps> = {}): Promise<MediaRunnerDeps> {
+  const deps = mediaRunnerDeps(ctx, overrides);
+  if (ctx.webAccess || overrides.registry) return deps;
+  const fileConfig = await readConfigFileSafe(deps.configFile);
+  return { ...deps, registry: resolveMediaRegistry(deps.registry, fileConfig, { webAccess: false }) };
 }
 
 export function sendMediaError(res: Response, error: unknown, scope: string): void {
@@ -113,7 +121,7 @@ export function registerMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext, o
 
   app.get("/api/media/catalog", async (req: Request, res: Response) => {
     try {
-      const d = deps();
+      const d = await resolveMediaRunnerDeps(ctx, overrides);
       const env = d.env ?? process.env;
       const kind = KINDS.find((k) => k === req.query.kind);
       let policy: MediaRoutingPolicy;
@@ -158,7 +166,7 @@ export function registerMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext, o
     try {
       const requestId = readRequestId(req.body?.requestId);
       const body = parseMediaJobBody(req.body);
-      const d = deps();
+      const d = await resolveMediaRunnerDeps(ctx, overrides);
       const prepared = await prepareMediaJob(d, body);
       const email = webUserEmail(res);
       const spend = ctx.webAccess?.spend;

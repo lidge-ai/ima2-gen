@@ -12,7 +12,7 @@ import { createOAuthPlanText } from "../lib/providers/media/workflowPlanner.js";
 import { createSessionRoutes, type SessionRoute } from "../lib/providers/media/sessionRoutes.js";
 import { logError } from "../lib/logger.js";
 import { requireRuntimeContext, type RouteRuntimeContext, type RuntimeContext } from "../lib/runtimeContext.js";
-import { mediaRunnerDeps, readRequestId, sendMediaError } from "./media.js";
+import { readRequestId, resolveMediaRunnerDeps, sendMediaError } from "./media.js";
 
 export interface WorkflowRouteOptions {
   deps?: Partial<MediaRunnerDeps>;
@@ -61,7 +61,7 @@ async function toEngineValues(definition: WorkflowDefinition, raw: unknown, deps
 export function registerWorkflowRoutes(app: Express, ctxRaw: RouteRuntimeContext, options: WorkflowRouteOptions = {}) {
   const ctx = requireRuntimeContext(ctxRaw);
   const workflows = options.workflows ?? WORKFLOWS;
-  const deps = () => mediaRunnerDeps(ctx, options.deps);
+  const deps = () => resolveMediaRunnerDeps(ctx, options.deps);
   const local = options.local ?? createFfmpegLocalOps();
   const planText = options.planText ?? createOAuthPlanText(ctx);
   const sessionRoutes = options.sessionRoutes ?? workflowSessionRoutes(ctx);
@@ -77,7 +77,7 @@ export function registerWorkflowRoutes(app: Express, ctxRaw: RouteRuntimeContext
   };
   const prepare = async (req: Request<{ id: string }>, signal: AbortSignal) => {
     const def = find(req.params.id);
-    const d = deps();
+    const d = await deps();
     const wfDeps = await engineDeps(d);
     const values = await toEngineValues(def, req.body?.values ?? req.body?.input, d);
     const request = { values, ...(req.body?.selection !== undefined ? { selection: req.body.selection } : {}) };
@@ -85,7 +85,7 @@ export function registerWorkflowRoutes(app: Express, ctxRaw: RouteRuntimeContext
   };
 
   app.get("/api/workflows", async (_req: Request, res: Response) => {
-    const gateway = await gatewayFor(deps());
+    const gateway = await gatewayFor(await deps());
     res.json({ workflows: workflows.map((w) => describeWorkflow(w, gateway)) });
   });
 
