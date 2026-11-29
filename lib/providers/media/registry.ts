@@ -65,6 +65,7 @@ export class MediaRegistry {
   private readonly models = new Map<string, MediaCatalogModel>();
   private readonly live: MediaProviderAdapter[] = [];
   private remoteSafe: MediaRegistry | undefined;
+  private hostSessionsSafe: MediaRegistry | undefined;
 
   constructor(adapters: readonly MediaProviderAdapter[]) {
     for (const adapter of adapters) {
@@ -110,6 +111,17 @@ export class MediaRegistry {
   withoutLocal(): MediaRegistry {
     this.remoteSafe ??= new MediaRegistry(this.listAdapters().filter((adapter) => adapter.route !== "local"));
     return this.remoteSafe;
+  }
+
+  /**
+   * The same catalog without "local" or "mcp" routes, for a shared web server: neither local
+   * hardware nor the host user's signed-in remote MCP sessions may be exposed to remote users.
+   */
+  withoutHostSessions(): MediaRegistry {
+    this.hostSessionsSafe ??= new MediaRegistry(
+      this.listAdapters().filter((adapter) => adapter.route !== "local" && adapter.route !== "mcp"),
+    );
+    return this.hostSessionsSafe;
   }
 
   getAdapter(id: string): MediaProviderAdapter | undefined {

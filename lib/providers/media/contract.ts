@@ -10,6 +10,8 @@
  * ctx.fetch, so tests inject a fake transport and never reach a paid endpoint.
  */
 
+import type { McpConnectionManager } from "../../mcp/connectionManager.js";
+
 export type MediaKind = "image" | "video" | "audio";
 
 export type MediaTask =
@@ -161,6 +163,12 @@ export interface MediaCredentialSpec {
    * validated or asked for. Whether its server is reachable is a separate question, answered at submit.
    */
   keyless?: true;
+  /**
+   * Remote MCP provider id (e.g. "runway", "higgsfield"). Authenticates via a live connected MCP
+   * session owned by McpConnectionManager rather than a saved API key: envVars may be empty and
+   * the route has no entry in /api/keys/*.
+   */
+  mcpProvider?: string;
 }
 
 export interface MediaAdapterContext {
@@ -170,6 +178,8 @@ export interface MediaAdapterContext {
   baseUrl?: string;
   fetch: typeof fetch;
   signal?: AbortSignal;
+  /** Live MCP connection manager for route: "mcp" adapters; absent on shared web access. */
+  mcpConnectionManager?: McpConnectionManager;
 }
 
 export interface MediaSubmitRequest {
@@ -250,9 +260,10 @@ export interface MediaProviderAdapter {
   readonly label: string;
   /**
    * "direct" calls the model maker; "aggregator" resells many makers under one key; "local" runs on
-   * the user's own machine or server, with no provider price.
+   * the user's own machine or server, with no provider price; "mcp" runs through a connected remote
+   * MCP session billed to the user's account credits.
    */
-  readonly route: "direct" | "aggregator" | "local";
+  readonly route: "direct" | "aggregator" | "local" | "mcp";
   readonly errorPrefix: string;
   readonly credential: MediaCredentialSpec;
   /** How inputs must arrive: public URL, base64 in the body, or the adapter's own upload call. */
