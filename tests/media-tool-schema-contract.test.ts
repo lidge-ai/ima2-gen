@@ -10,6 +10,7 @@ import { buildMediaToolDescriptors, mediaInputSchema, workflowValuesSchema } fro
 const names = [
   "media_catalog", "media_keys_status", "media_estimate", "media_submit", "media_job_status",
   "media_wait", "media_jobs", "media_cancel", "media_result", "media_history",
+  "media_mcp_status", "media_mcp_connect", "media_actions", "media_action",
   "workflow_list", "workflow_schema", "workflow_estimate", "workflow_run",
 ];
 const prefix = "BILLED: runs on the user's own provider key and is charged by that provider. Call media_estimate (or workflow_estimate) first.";
@@ -51,13 +52,16 @@ async function parseAndResolve(body: Record<string, any>): Promise<void> {
 test("tool inventory, billing, descriptions, and annotations are explicit", () => {
   const tools = buildMediaToolDescriptors(WORKFLOWS);
   assert.deepEqual(tools.map((tool) => tool.name), names);
-  assert.deepEqual(tools.filter((tool) => tool.billed).map((tool) => tool.name), ["media_submit", "workflow_run"]);
-  const reads = new Set(["media_catalog", "media_keys_status", "media_estimate", "media_job_status", "media_wait", "media_jobs", "media_history", "workflow_list", "workflow_schema"]);
+  assert.deepEqual(tools.filter((tool) => tool.billed).map((tool) => tool.name), ["media_submit", "media_action", "workflow_run"]);
+  const reads = new Set([
+    "media_catalog", "media_keys_status", "media_estimate", "media_job_status", "media_wait",
+    "media_jobs", "media_history", "media_mcp_status", "media_actions", "workflow_list", "workflow_schema",
+  ]);
   for (const tool of tools) {
     assert.match(tool.name, /^[a-z][a-z0-9_]*$/);
     assert.deepEqual(tool.annotations, {
       readOnlyHint: reads.has(tool.name), destructiveHint: tool.name === "media_cancel",
-      idempotentHint: !tool.billed, openWorldHint: tool.billed || tool.name === "media_cancel",
+      idempotentHint: !tool.billed, openWorldHint: tool.billed || tool.name === "media_cancel" || tool.name === "media_mcp_connect",
     }, tool.name);
     if (tool.billed) {
       assert.ok(tool.description.startsWith(prefix), tool.name);
@@ -67,6 +71,10 @@ test("tool inventory, billing, descriptions, and annotations are explicit", () =
     assert.equal(tool.outputSchema.required?.length ?? 0, 0, tool.name);
     assert.notEqual(tool.outputSchema.additionalProperties, false, tool.name);
   }
+  assert.match(descriptor("media_catalog").description, /mcp/i);
+  assert.match(descriptor("media_catalog").description, /openai-oauth/);
+  assert.match(descriptor("media_submit").description, /mcp/i);
+  assert.match(descriptor("media_submit").description, /xai-oauth/);
   const estimateText = descriptor("media_estimate").description;
   assert.ok(estimateText.startsWith("Informational: published price x quantity for the chosen route. The price row is chosen from the request"), estimateText);
   assert.ok(estimateText.includes("quote carries the full answer") && estimateText.endsWith("The provider's actual bill may differ."), estimateText);
@@ -239,9 +247,19 @@ test("tool argument bounds, required handles, and output properties match their 
     assert.equal(check(schema, {}), true, name);
     assert.equal(check(schema, { extra: 1 }), false, name);
   }
-  for (const name of ["media_job_status", "media_wait", "media_cancel", "media_result", "workflow_run"]) {
+  for (const name of ["media_job_status", "media_wait", "media_cancel", "media_result", "media_action", "workflow_run"]) {
     assert.ok((descriptor(name).inputSchema.required ?? []).includes("requestId"), name);
   }
+  assert.equal(check(descriptor("media_mcp_status").inputSchema, {}), true);
+  assert.equal(check(descriptor("media_mcp_status").inputSchema, { provider: "runway" }), true);
+  assert.equal(check(descriptor("media_mcp_status").inputSchema, { provider: "unknown" }), false);
+  assert.equal(check(descriptor("media_mcp_connect").inputSchema, { provider: "higgsfield", action: "refresh" }), true);
+  assert.equal(check(descriptor("media_mcp_connect").inputSchema, {}), false);
+  assert.equal(check(descriptor("media_actions").inputSchema, { provider: "runway" }), true);
+  assert.equal(check(descriptor("media_action").inputSchema, {
+    action: "higgsfield:reframe", requestId: "act-1", inputs: [{ role: "source-image", path: "/tmp/a.png" }], params: { aspectRatio: "16:9" }, wait: true, timeoutSec: 600,
+  }), true);
+  assert.equal(check(descriptor("media_action").inputSchema, { action: "higgsfield:reframe", requestId: "act-1", timeoutSec: 601 }), false);
   const submit = descriptor("media_submit").inputSchema;
   const request = { ...base, requestId: "job:1" };
   assert.equal(check(submit, request), true);

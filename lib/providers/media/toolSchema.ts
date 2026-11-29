@@ -107,26 +107,28 @@ function mediaJobSchema(clientPath: boolean): ObjectSchema {
 }
 
 function output(properties: Record<string, object>): ObjectSchema {
-  return { type: "object", properties: { ...properties, ok: { type: "boolean" }, code: string, error: string,
+  return { type: "object", properties: { ok: { type: "boolean" }, code: string, error: string,
     category: string, retryable: { type: "boolean" }, field: string, stepId: string, hint: string,
-    status: { type: ["string", "number"] } } };
+    status: { type: ["string", "number"] }, ...properties } };
 }
 
-type ToolMode = "read" | "local" | "billed" | "cancel";
+type ToolMode = "read" | "local" | "connect" | "billed" | "cancel";
 function tool(name: string, title: string, description: string, inputSchema: ObjectSchema,
   properties: Record<string, object>, mode: ToolMode = "read"): MediaToolDescriptor {
   return { name, title, description, inputSchema, outputSchema: output(properties), billed: mode === "billed", annotations: {
     readOnlyHint: mode === "read", destructiveHint: mode === "cancel", idempotentHint: mode !== "billed",
-    openWorldHint: mode === "billed" || mode === "cancel",
+    openWorldHint: mode === "billed" || mode === "cancel" || mode === "connect",
   } };
 }
 
 const billedDescription = "BILLED: runs on the user's own provider key and is charged by that provider. Call media_estimate (or workflow_estimate) first. requestId is the job handle. Before submitting, ima2 checks whether it already knows this requestId (running, recent, or saved in history) and refuses it if so. The check is best-effort: it is not atomic with the submit and cannot see very old or pre-restart ids, so a retry can still create a second, separately billed job. Check media_job_status before retrying. If you cancel after the job was submitted, it keeps running; check media_job_status with your requestId.";
-const estimateOutput = { model: string, adapter: string, usd: { type: ["number", "null"] }, quote: { type: "object" }, prices: { type: "array" }, quantity: { type: ["number", "null"] }, unit: string, note: string, route: { type: "string", description: "Route type: direct, aggregator, local, or mcp." }, hasKey: { type: "boolean" },
+const mcpProvider = { type: "string", enum: ["runway", "higgsfield"] };
+const estimateOutput = { model: string, adapter: string, usd: { type: ["number", "null"] }, quote: { type: "object" }, prices: { type: "array" }, quantity: { type: ["number", "null"] }, unit: string, note: string, route: { type: "string", description: "Route type: direct, aggregator, local, mcp, or session." }, hasKey: { type: "boolean" },
   local: { type: "object", properties: { expectedSec: { type: ["number", "null"] }, basis: string, mayBill: { type: "boolean" } } } };
 const jobOutput = { requestId: string, jobId: string, model: string, adapter: string, outputs: { type: "array" },
   filename: { type: ["string", "null"] }, url: { type: ["string", "null"] }, mediaType: { type: ["string", "null"] }, elapsed: { type: "number" } };
 const statusOutput = { job: { type: "object" }, pollAfterSeconds: { type: "number" }, timedOut: { type: "boolean" } };
+const mcpStatusValue = { type: ["object", "string", "number"] };
 
 function catalogTools(): MediaToolDescriptor[] {
   const estimate = mediaJobSchema(false);
@@ -135,10 +137,27 @@ function catalogTools(): MediaToolDescriptor[] {
   Object.assign(submit.properties, { requestId, wait, timeoutSec: timeout(600) });
   submit.required = [...(submit.required ?? []), "requestId"];
   return [
-    tool("media_catalog", "Media catalog", "List available media models and routes (direct, aggregator, local, and connected mcp); maxUsd filters by the cheapest published price.", object({ kind, vendor: shortString, task, model: shortString, adapter: shortString, keyed: { type: "boolean" }, maxUsd: { type: "number" } }), { models: { type: "array" }, adapters: { type: "array" } }),
+    tool("media_catalog", "Media catalog", "List available media models and routes (direct, aggregator, local, connected mcp for Runway/Higgsfield, and OAuth session routes openai-oauth/xai-oauth); maxUsd filters by the cheapest published price.", object({ kind, vendor: shortString, task, model: shortString, adapter: shortString, keyed: { type: "boolean" }, maxUsd: { type: "number" } }), { models: { type: "array" }, adapters: { type: "array" } }),
     tool("media_keys_status", "Media keys status", "Inspect provider key availability.", object({}), { vocabularies: { type: "array" } }),
     tool("media_estimate", "Estimate media", "Informational: published price x quantity for the chosen route. The price row is chosen from the request (task, resolution, quality, audio, duration); one image and the route's default clip length are assumed when not given. usd is set when one published price applies; quote carries the full answer (exact, from, range, usage, unpriced, unknown, local, account). Connected mcp routes report quote state 'account' (billed to account credits). The provider's actual bill may differ.", estimate, estimateOutput),
-    tool("media_submit", "Submit media", billedDescription, submit, jobOutput, "billed"),
+    tool("media_submit", "Submit media", `${billedDescription} Supports direct, aggregator, local, connected mcp (Runway/Higgsfield), and OAuth session (openai-oauth, xai-oauth) routes.`, submit, jobOutput, "billed"),
+  ];
+}
+
+function mcpActionTools(): MediaToolDescriptor[] {
+  const actionInput = object({
+    action: { type: "string", minLength: 1, maxLength: MAX_SHORT_STRING },
+    requestId,
+    inputs: { type: "array", maxItems: MAX_INPUTS, items: withClientPath(mediaInputSchema()) },
+    params: { type: "object" },
+    wait,
+    timeoutSec: timeout(600),
+  }, ["action", "requestId"]);
+  return [
+    tool("media_mcp_status", "MCP provider status", "Inspect connected MCP provider status (Runway, Higgsfield), including connection state and readiness.", object({ provider: mcpProvider }), { providers: { type: "array" }, status: mcpStatusValue }),
+    tool("media_mcp_connect", "Connect MCP provider", "Connect or refresh an MCP provider session (Runway, Higgsfield). Returns status including authorizationUrl when browser OAuth sign-in is required.", object({ provider: mcpProvider, action: { type: "string", enum: ["connect", "refresh"] } }, ["provider"]), { status: mcpStatusValue, authorizationUrl: { type: ["string", "null"] } }, "connect"),
+    tool("media_actions", "Media actions", "List provider-native media actions (Runway, Higgsfield) with their input roles, parameter schemas, and availability.", object({ provider: mcpProvider }), { actions: { type: "array" } }),
+    tool("media_action", "Run media action", `${billedDescription} Executes a provider-native action from media_actions (sync readOnly actions return data directly; async actions run on connected provider account credits).`, actionInput, { ...jobOutput, sync: { type: "boolean" }, action: string, data: {} }, "billed"),
   ];
 }
 
@@ -176,5 +195,5 @@ function workflowTools(workflows: readonly WorkflowSchemaSource[]): MediaToolDes
 }
 
 export function buildMediaToolDescriptors(workflows: readonly WorkflowSchemaSource[]): MediaToolDescriptor[] {
-  return [...catalogTools(), ...jobTools(), ...workflowTools(workflows)];
+  return [...catalogTools(), ...jobTools(), ...mcpActionTools(), ...workflowTools(workflows)];
 }

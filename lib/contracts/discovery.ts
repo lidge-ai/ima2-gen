@@ -60,7 +60,7 @@ export function promoteAvailability(entry: ToolContract, live: ProviderLiveState
 }
 
 export interface ExecutionBinding {
-  binding: "mcp-generate" | "mcp-media-action";
+  binding: "mcp-generate" | "mcp-media-action" | "media-actions";
   endpoint: string;
   inputContract: JsonSchema;
   note: string;
@@ -92,8 +92,33 @@ const MEDIA_ACTION_INPUT: JsonSchema = {
   additionalProperties: false,
 };
 
+const MEDIA_ACTIONS_INPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    action: { type: "string", description: "Provider-native action id from GET /api/media/actions" },
+    inputs: { type: "array", items: { type: "object" }, description: "Normalized media inputs ({ role, ref | filename | url | dataUrl })" },
+    params: { type: "object", description: "Action-specific parameters matching the action's paramsSchema" },
+    requestId: { type: "string", description: "Optional client job handle" },
+    sessionId: { type: "string" },
+    clientNodeId: { type: "string" },
+  },
+  required: ["action"],
+  additionalProperties: false,
+};
+
 const GENERATE_TOOLS = new Set(["generate_image", "generate_video"]);
 const ACTION_TOOLS = new Set(["upscale_image", "upscale_video", "edit_video"]);
+const NATIVE_ACTION_TOOLS = new Set([
+  "generate_multishot_video",
+  "motion_control",
+  "reframe",
+  "outpaint_image",
+  "remove_background",
+  "generate_3d",
+  "animation_actions",
+  "presets_show",
+  "show_characters",
+]);
 
 /** Raw upstream schemas are reference material; execution flows through these
  *  normalized bindings only (WP7 audit blocker 1). */
@@ -112,6 +137,14 @@ export function executionBindingFor(entry: ToolContract): ExecutionBinding | nul
       binding: "mcp-media-action",
       endpoint: "POST /api/mcp/media-action",
       inputContract: MEDIA_ACTION_INPUT,
+      note: "call accepts this normalized contract; the raw inputSchema above is upstream reference only",
+    };
+  }
+  if (NATIVE_ACTION_TOOLS.has(entry.name)) {
+    return {
+      binding: "media-actions",
+      endpoint: "POST /api/media/actions",
+      inputContract: MEDIA_ACTIONS_INPUT,
       note: "call accepts this normalized contract; the raw inputSchema above is upstream reference only",
     };
   }

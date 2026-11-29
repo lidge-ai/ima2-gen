@@ -22,6 +22,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 export function toMediaApiError(error: unknown, secrets: readonly string[] = []): MediaApiError {
   const source = record(error), body = source.body && typeof source.body === "object" ? record(source.body) : source;
+  const nested = body.error && typeof body.error === "object" ? record(body.error) : {};
   const fields: Fields = {};
   if (typeof body.category === "string") fields.category = body.category;
   if (typeof body.status === "number") fields.status = body.status;
@@ -29,10 +30,29 @@ export function toMediaApiError(error: unknown, secrets: readonly string[] = [])
   if (typeof body.retryable === "boolean") fields.retryable = body.retryable;
   if (typeof body.field === "string") fields.field = body.field;
   if (typeof body.stepId === "string") fields.stepId = body.stepId;
-  const message = typeof body.error === "string" ? body.error : typeof source.message === "string" ? source.message : String(error);
-  return new MediaApiError(String(body.code ?? source.code ?? "MEDIA_CLI_ERROR"), scrub(message, secrets), fields);
+  const message = typeof body.error === "string"
+    ? body.error
+    : typeof nested.message === "string"
+      ? nested.message
+      : typeof source.message === "string"
+        ? source.message
+        : String(error);
+  return new MediaApiError(String(body.code ?? nested.code ?? source.code ?? "MEDIA_CLI_ERROR"), scrub(message, secrets), fields);
 }
-export function mediaErrorHint(code: string, category?: string): string | null {
+export function mediaErrorHint(code: string, category?: string, message?: string): string | null {
+  if (/^RUNWAY_MCP_(?:AUTH|NOT_CONNECTED|LOCKED)$/.test(code)) return "Connect Runway MCP first: ima2 media mcp connect runway (check status: ima2 media mcp status runway).";
+  if (/^HIGGSFIELD_MCP_(?:AUTH|NOT_CONNECTED|LOCKED)$/.test(code)) return "Connect Higgsfield MCP first: ima2 media mcp connect higgsfield (check status: ima2 media mcp status higgsfield).";
+  if (code === "MCP_NOT_CONNECTED" || code === "MCP_PROVIDER_DISABLED" || /^MCP_AUTH\b/.test(code) || /_MCP_(?:AUTH|NOT_CONNECTED|LOCKED)$/.test(code)) {
+    const provider = message && /\brunway\b/i.test(message) ? "runway" : message && /\bhiggsfield\b/i.test(message) ? "higgsfield" : "<provider>";
+    return `Connect the MCP provider first: ima2 media mcp connect ${provider} (check status: ima2 media mcp status).`;
+  }
+  if (code === "AUTH_CHATGPT_EXPIRED" || code === "OAUTH_UNAVAILABLE" || /^OPENAI_(?:OAUTH|SESSION)_/.test(code)) return "Sign in with ChatGPT OAuth: ima2 login (check status: ima2 gpt status).";
+  if (/^(?:XAI|GROK)_(?:OAUTH|SESSION)_/.test(code)) return "Sign in with Grok OAuth: ima2 grok login (check status: ima2 grok status).";
+  if (code === "MEDIA_SESSION_MISSING" || /^MEDIA_SESSION_/.test(code)) {
+    if (message && /xai|grok/i.test(message)) return "Sign in with Grok OAuth: ima2 grok login (or ChatGPT OAuth: ima2 login).";
+    if (message && /openai|chatgpt|gpt/i.test(message)) return "Sign in with ChatGPT OAuth: ima2 login (or Grok OAuth: ima2 grok login).";
+    return "Sign in to your OAuth session: ima2 login (ChatGPT / openai-oauth) or ima2 grok login (Grok / xai-oauth).";
+  }
   if (code === "MEDIA_KEY_MISSING" || /_(API_KEY|CREDENTIAL)_MISSING$/.test(code) || category === "auth") return "Save a key for this route: ima2 media keys set <vocabulary> --key-stdin (list vocabularies: ima2 media keys).";
   if (category === "quota" || /_INSUFFICIENT_CREDIT$/.test(code)) return "The provider reports insufficient balance or credit on your key. Top up in the provider console, then retry.";
   if (category === "moderation") return "The provider's safety filter refused this request. Change the prompt or inputs; ima2 does not retry blocked requests.";
@@ -46,6 +66,6 @@ export function mediaErrorHint(code: string, category?: string): string | null {
 export function formatMediaError(e: MediaApiError): string { return `${e.code}: ${e.message}${e.category ? ` (${e.category})` : ""}`; }
 export function cliErrorJson(e: MediaApiError) { return { ok: false, code: e.code, error: e.message, ...(e.category ? { category: e.category } : {}) }; }
 export function mcpErrorStructured(e: MediaApiError) {
-  const hint = mediaErrorHint(e.code, e.category);
+  const hint = mediaErrorHint(e.code, e.category, e.message);
   return { ...cliErrorJson(e), ...(e.retryable !== undefined && { retryable: e.retryable }), ...(e.status !== undefined && { status: e.status }), ...(e.field !== undefined && { field: e.field }), ...(e.stepId !== undefined && { stepId: e.stepId }), ...(hint && { hint }) };
 }

@@ -16,6 +16,35 @@ export function pairs(values: unknown): Record<string, string> {
   }
   return result;
 }
+export function parseScalar(raw: string): unknown {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  const trimmed = raw.trim();
+  if (trimmed !== "" && /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed)) {
+    const n = Number(trimmed);
+    if (Number.isFinite(n)) return n;
+  }
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    try { return JSON.parse(trimmed); } catch { return raw; }
+  }
+  return raw;
+}
+export function typedPairs(values: unknown, flag = "--param"): Dict {
+  const result: Dict = {};
+  for (const value of (values as string[] ?? [])) {
+    const i = value?.indexOf("=") ?? -1;
+    if (i < 1 || !value.slice(i + 1)) throw new Error(`Expected ${flag} key=value`);
+    result[value.slice(0, i)] = parseScalar(value.slice(i + 1));
+  }
+  return result;
+}
+export function jsonObject(value: unknown, flag: string): Dict {
+  if (value === undefined) return {};
+  let parsed: unknown;
+  try { parsed = JSON.parse(String(value)); } catch { throw new Error(`${flag} must be a valid JSON object`); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${flag} must be an object`);
+  return parsed as Dict;
+}
 export function numberFlag(args: ParsedArgs, key: string): number | undefined {
   if (args[key] === undefined) return undefined;
   const n = Number(args[key]);
@@ -48,7 +77,7 @@ export async function runBody(base: string, args: ParsedArgs): Promise<Dict> {
     ...(args.seed !== undefined && { seed: numberFlag(args, "seed") }), ...(args.count !== undefined && { count: numberFlag(args, "count") }),
     ...(args.audio || args["no-audio"] ? { audio: Boolean(args.audio) } : {}),
     ...(args["mask-convention"] && { maskConvention: args["mask-convention"] }),
-    inputs: await inputs(base, args.input), vendorOptions: { ...vendorJson(args["vendor-json"]), ...pairs(args["vendor-option"]) } };
+    inputs: await inputs(base, args.input), vendorOptions: { ...jsonObject(args["vendor-json"], "--vendor-json"), ...pairs(args["vendor-option"]) } };
 }
 export async function outputFiles(base: string, data: Dict, target?: string): Promise<string[]> {
   const outputs = Array.isArray(data.outputs) ? data.outputs as Dict[] : [];
@@ -64,11 +93,4 @@ export async function outputFiles(base: string, data: Dict, target?: string): Pr
     paths.push(path);
   }
   return paths;
-}
-
-function vendorJson(value: unknown): Dict {
-  if (value === undefined) return {};
-  const parsed: unknown = JSON.parse(String(value));
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("--vendor-json must be an object");
-  return parsed as Dict;
 }

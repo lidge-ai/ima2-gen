@@ -163,7 +163,17 @@ async function callTool(args: ParsedArgs, id: string, asJson: boolean): Promise<
     return;
   }
   const serverInfo = await resolveServer({ serverFlag: args.server });
-  const path = binding.binding === "mcp-generate" ? "/api/mcp/generate" : "/api/mcp/media-action";
+  const path = binding.binding === "mcp-generate"
+    ? "/api/mcp/generate"
+    : binding.binding === "media-actions"
+      ? "/api/media/actions"
+      : "/api/mcp/media-action";
   const response = await request(serverInfo.base, path, { method: "POST", body: input, timeoutMs: 30_000 });
-  emit(okEnvelope({ submitted: response, note: "async job: watch /api/events or 'ima2 inflight ls'" }, meta), asJson);
+  const isSync = Boolean(response && typeof response === "object" && (response as { sync?: unknown }).sync === true);
+  emit(okEnvelope(
+    isSync
+      ? { result: response, note: "sync action completed" }
+      : { submitted: response, note: "async job: watch /api/events or 'ima2 inflight ls'" },
+    meta,
+  ), asJson);
 }
