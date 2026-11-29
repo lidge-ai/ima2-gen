@@ -1,26 +1,41 @@
 import { config } from "../../../../config.js";
 import {
+  buildRunwayActionCall,
   registerDiscoveredRunwayModels,
   resolveRunwayCatalogFromTools,
   runwayAdapter,
+  type UpscaleImageParams,
 } from "../../../mcp/adapters/runway.js";
 import { assertPublicHttps } from "../../../mcp/downloadMediaResult.js";
 import type { McpModelEntry, McpPresetValue } from "../../../mcp/modelCapabilities.js";
-import type { MediaJobRequest } from "../../../mcp/providerAdapter.js";
+import type { MediaJobRequest, ToolCallPlan } from "../../../mcp/providerAdapter.js";
 import { loadEffectiveSnapshot } from "../../../mcp/snapshotStore.js";
 import type {
-  MediaAdapterContext, MediaInput, MediaJobRef, MediaJobState, MediaModelSpec, MediaProviderAdapter,
-  MediaSubmitRequest, MediaTask,
+  MediaAdapterContext, MediaInput, MediaJobRef, MediaJobState, MediaModelSpec, MediaOptionSpec,
+  MediaProviderAdapter, MediaSubmitRequest, MediaTask,
 } from "../contract.js";
 import {
-  McpAdapterError, normalizeMcpMediaError, rejectUnknownVendorOptions, requireConnectedMcp, toMcpPollState,
-  validateMcpSession, validateOutputUrl, type AssertPublicTarget,
+  coerceVendorOptions, McpAdapterError, normalizeMcpMediaError, rejectDisallowedTaskFields,
+  requireConnectedMcp, toMcpPollState, validateMcpSession, validateOutputUrl,
+  type AssertPublicTarget, type NumericOptionRule,
 } from "./shared.js";
 import { uploadRunwayInput } from "./uploads.js";
 
 const DOCS_URL = "https://docs.dev.runwayml.com";
-const ALLOWED_VENDOR_OPTIONS = new Set<string>();
 const RANGE = (min: number, max: number) => Array.from({ length: max - min + 1 }, (_, i) => min + i);
+const UPSCALE_IMAGE_OPTIONS: readonly MediaOptionSpec[] = [
+  { name: "scaleFactor", type: "enum", values: ["2", "4", "8", "16"] },
+  { name: "flavor", type: "enum", values: ["sublime", "photo", "photo_denoiser"] },
+  { name: "sharpen", type: "text" },
+  { name: "smartGrain", type: "text" },
+  { name: "ultraDetail", type: "text" },
+];
+const UPSCALE_IMAGE_NUMERIC: Readonly<Record<string, NumericOptionRule>> = {
+  scaleFactor: { integer: true, allowed: [2, 4, 8, 16] },
+  sharpen: { min: 0, max: 100 },
+  smartGrain: { min: 0, max: 100 },
+  ultraDetail: { min: 0, max: 100 },
+};
 
 export const RUNWAY_MCP_SPECS: readonly MediaModelSpec[] = [
   {
@@ -75,6 +90,25 @@ export const RUNWAY_MCP_SPECS: readonly MediaModelSpec[] = [
     id: "runway/gen-4-turbo", upstreamId: "gen-4-turbo", vendor: "runway", label: "Gen-4 Turbo", kind: "video",
     tasks: ["image-to-video"],
     params: { durationsSec: [5, 10], aspectRatios: ["16:9", "9:16", "1:1"] },
+    pricing: [], docsUrl: DOCS_URL,
+  },
+  {
+    id: "runway/upscale-image", upstreamId: "upscale_image", vendor: "runway", label: "Runway Image Upscaler", kind: "image",
+    tasks: ["image-upscale"],
+    params: {
+      inputs: [{ role: "source-image", min: 1, max: 1 }],
+      taskFields: { "image-upscale": { accepts: [] } },
+      options: UPSCALE_IMAGE_OPTIONS,
+    },
+    pricing: [], docsUrl: DOCS_URL,
+  },
+  {
+    id: "runway/upscale-video", upstreamId: "upscale_video", vendor: "runway", label: "Runway Video Upscaler", kind: "video",
+    tasks: ["video-upscale"],
+    params: {
+      inputs: [{ role: "source-video", min: 1, max: 1 }],
+      taskFields: { "video-upscale": { accepts: [] } },
+    },
     pricing: [], docsUrl: DOCS_URL,
   },
 ];
@@ -201,6 +235,35 @@ function buildParameters(request: MediaSubmitRequest): Record<string, McpPresetV
   return parameters;
 }
 
+async function buildRunwayUpscalePlan(
+  spec: MediaModelSpec,
+  request: MediaSubmitRequest,
+  assertTarget: AssertPublicTarget,
+): Promise<ToolCallPlan> {
+  const isImage = spec.id === "runway/upscale-image";
+  const expectedRole = isImage ? "source-image" : "source-video";
+  rejectDisallowedTaskFields(request, spec.params.taskFields?.[request.task]?.accepts ?? []);
+  const opts = coerceVendorOptions(
+    request.vendorOptions,
+    spec.params.options ?? [],
+    isImage ? UPSCALE_IMAGE_NUMERIC : {},
+    request.task,
+  );
+  if (request.inputs.length !== 1 || request.inputs[0]!.role !== expectedRole) {
+    throw new McpAdapterError("INPUT_ROLE_UNSUPPORTED", `${spec.id} requires exactly one ${expectedRole} input`, { category: "invalid-request", status: 400 });
+  }
+  const url = await resolveInputUrl(request.inputs[0]!, assertTarget);
+  if (!isImage) return buildRunwayActionCall("upscale-video", { url });
+  const upscale: UpscaleImageParams = {
+    ...(opts.scaleFactor !== undefined ? { scaleFactor: opts.scaleFactor as 2 | 4 | 8 | 16 } : {}),
+    ...(opts.flavor !== undefined ? { flavor: opts.flavor as "sublime" | "photo" | "photo_denoiser" } : {}),
+    ...(opts.sharpen !== undefined ? { sharpen: opts.sharpen as number } : {}),
+    ...(opts.smartGrain !== undefined ? { smartGrain: opts.smartGrain as number } : {}),
+    ...(opts.ultraDetail !== undefined ? { ultraDetail: opts.ultraDetail as number } : {}),
+  };
+  return buildRunwayActionCall("upscale-image", { url, upscale });
+}
+
 export interface RunwayMcpAdapterOptions {
   assertTarget?: AssertPublicTarget;
   snapshotDir?: string;
@@ -237,29 +300,34 @@ export function createRunwayMcpAdapter(options: RunwayMcpAdapterOptions = {}): M
       return uploadRunwayInput(ctx, input, assertTarget);
     },
     async submit(ctx: MediaAdapterContext, request: MediaSubmitRequest): Promise<MediaJobRef> {
-      rejectUnknownVendorOptions(request.vendorOptions, ALLOWED_VENDOR_OPTIONS);
       const spec = SPEC_BY_ID.get(request.model) ?? discoveredSpecs.get(request.model);
       if (!spec) {
         throw new McpAdapterError("MODEL_UNKNOWN", `Unknown Runway MCP model: ${request.model}`, { category: "invalid-request", status: 400 });
       }
-      const manager = requireConnectedMcp(ctx, "runway", "RUNWAY_MCP");
-      const mappedInputs = await mapRunwayInputs(spec, request, assertTarget);
-      const parameters = buildParameters(request);
-      const jobReq: MediaJobRequest = {
-        kind: spec.kind as "image" | "video",
-        prompt: request.prompt ?? "",
-        model: spec.upstreamId,
-        ...(request.aspectRatio ? { ratio: request.aspectRatio } : {}),
-        ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
-        ...mappedInputs,
-      };
-      const plan = runwayAdapter.buildGenerateCall(jobReq);
-      if (spec.kind === "image" && request.count !== undefined) {
-        if (!Number.isInteger(request.count) || request.count < 1 || request.count > 4) {
-          throw new McpAdapterError("INVALID_COUNT", "Runway MCP image count must be 1..4", { category: "invalid-request", status: 400 });
+      let plan: ToolCallPlan;
+      if (spec.id === "runway/upscale-image" || spec.id === "runway/upscale-video") {
+        plan = await buildRunwayUpscalePlan(spec, request, assertTarget);
+      } else {
+        coerceVendorOptions(request.vendorOptions, spec.params.options ?? [], {}, request.task);
+        const mappedInputs = await mapRunwayInputs(spec, request, assertTarget);
+        const parameters = buildParameters(request);
+        const jobReq: MediaJobRequest = {
+          kind: spec.kind as "image" | "video",
+          prompt: request.prompt ?? "",
+          model: spec.upstreamId,
+          ...(request.aspectRatio ? { ratio: request.aspectRatio } : {}),
+          ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+          ...mappedInputs,
+        };
+        plan = runwayAdapter.buildGenerateCall(jobReq);
+        if (spec.kind === "image" && request.count !== undefined) {
+          if (!Number.isInteger(request.count) || request.count < 1 || request.count > 4) {
+            throw new McpAdapterError("INVALID_COUNT", "Runway MCP image count must be 1..4", { category: "invalid-request", status: 400 });
+          }
+          plan.args.count = request.count;
         }
-        plan.args.count = request.count;
       }
+      const manager = requireConnectedMcp(ctx, "runway", "RUNWAY_MCP");
       const raw = await manager.callTool("runway", plan.toolName, plan.args, ctx.signal ? { signal: ctx.signal } : {});
       const taskId = runwayAdapter.parseTaskId(raw);
       if (!taskId) {

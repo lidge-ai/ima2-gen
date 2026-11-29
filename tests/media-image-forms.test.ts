@@ -5,7 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type {
-  MediaAdapterContext, MediaInputRole, MediaModelSpec, MediaProviderAdapter, MediaSubmitRequest, MediaTask, MediaTaskFieldName,
+  MediaAdapterContext, MediaInputRole, MediaMcpConnectionManager, MediaModelSpec, MediaProviderAdapter,
+  MediaSubmitRequest, MediaTask, MediaTaskFieldName,
 } from "../lib/providers/media/contract.ts";
 import { BUILTIN_MEDIA_ADAPTERS } from "../lib/providers/media/adapters.ts";
 import { validateAgainstSpec, type MediaJobBody } from "../lib/providers/media/validate.ts";
@@ -56,10 +57,31 @@ async function reaches(route: Route, body: MediaSubmitRequest): Promise<boolean>
   const { adapter } = route;
   let calls = 0;
   const fetchImpl = (async () => { calls += 1; return new Response("{}", { status: 200, headers: { "content-type": "application/json" } }); }) as typeof fetch;
+  const mcpConnectionManager: MediaMcpConnectionManager = {
+    status: (provider) => ({ provider, state: "connected" }),
+    callTool: async () => { calls += 1; return {}; },
+  };
   const extra = Object.fromEntries((adapter.credential.extraFields ?? []).filter((f) => f.required).map((f) => [f.name, "extra-value"]));
-  const ctx: MediaAdapterContext = { apiKey: "test-key-0123456789", extra, fetch: fetchImpl };
+  const ctx: MediaAdapterContext = {
+    apiKey: "test-key-0123456789", extra, fetch: fetchImpl,
+    ...(adapter.route === "mcp" ? { mcpConnectionManager } : {}),
+  };
+  const uploadUrl = (raw: string) => (
+    adapter.credential.mcpProvider === "higgsfield"
+      ? "higgsfield-media://00000000-0000-4000-8000-000000000001?w=512&h=512"
+      : raw.replace("example.test", "93.184.216.34")
+  );
   // An adapter takes inputs as links or as files; hand it the shape it works with.
-  const shaped = { ...body, inputs: body.inputs.map((input) => (adapter.inputTransport === "url" ? { role: input.role, url: input.url!, mimeType: input.mimeType } : { role: input.role, bytes: input.bytes!, mimeType: input.mimeType })) };
+  const shaped = {
+    ...body,
+    inputs: body.inputs.map((input) => (
+      adapter.inputTransport === "url"
+        ? { role: input.role, url: input.url!, mimeType: input.mimeType }
+        : adapter.inputTransport === "upload"
+          ? { role: input.role, url: uploadUrl(input.url!), mimeType: input.mimeType }
+          : { role: input.role, bytes: input.bytes!, mimeType: input.mimeType }
+    )),
+  };
   await adapter.submit(ctx, shaped).catch(() => undefined);
   return calls > 0;
 }
