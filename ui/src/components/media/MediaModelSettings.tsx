@@ -151,7 +151,7 @@ function RouteChoice({
   return (
     <fieldset className="option-group media-routes">
       <legend className="section-title">{t("mediaPicker.route")}</legend>
-      <label className="media-routing-policy" htmlFor={policyId}>
+      <label className="media-tools__select media-routing-policy" htmlFor={policyId}>
         <span>{t("mediaPicker.routingPolicy")}</span>
         <select
           id={policyId}

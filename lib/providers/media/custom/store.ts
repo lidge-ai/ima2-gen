@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { updateConfigFileAtomic } from "../../../configFileStore.js";
-import { BUILTIN_MEDIA_ADAPTERS } from "../adapters.js";
 import type { MediaKind, MediaPrice, MediaTask } from "../contract.js";
 import { findCustomByokPreset } from "./presets.js";
 import { validateCustomBaseUrl, validateCustomHeaders, type DnsLookupFn } from "./ssrf.js";
@@ -79,7 +78,8 @@ export function sanitizeCustomByokProvider(
   };
 }
 
-function defaultBuiltinIds(): ReadonlySet<string> {
+async function defaultBuiltinIds(): Promise<ReadonlySet<string>> {
+  const { BUILTIN_MEDIA_ADAPTERS } = await import("../adapters.js");
   return new Set(BUILTIN_MEDIA_ADAPTERS.map((a) => a.id));
 }
 
@@ -184,7 +184,7 @@ export async function validateCustomByokProviderInput(
     throw new CustomByokValidationError("UNKNOWN_PRESET", `Unknown preset: ${presetId}`);
   }
   const id = options.existingId ?? (typeof obj.id === "string" ? obj.id.trim() : "");
-  validateProviderId(id, options.builtinIds ?? defaultBuiltinIds());
+  validateProviderId(id, options.builtinIds ?? (await defaultBuiltinIds()));
   const label = typeof obj.label === "string" && obj.label.trim()
     ? obj.label.trim()
     : (preset?.label ?? "");
