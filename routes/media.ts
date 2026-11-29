@@ -30,10 +30,15 @@ export function mediaRunnerDeps(ctx: RuntimeContext, overrides: Partial<MediaRun
     generatedDir: ctx.config.storage.generatedDir,
     configFile: ctx.config.storage.configFile,
     inputsDir: join(ctx.config.storage.configDir, "media-inputs"),
+    ...(!ctx.webAccess && ctx.mcpConnectionManager ? { mcpConnectionManager: ctx.mcpConnectionManager } : {}),
     ...overrides,
   };
-  // The web instance (lib/webAccess) serves remote people: routes that run on this machine are not theirs to use.
-  return ctx.webAccess ? { ...deps, registry: deps.registry.withoutLocal() } : deps;
+  // The web instance (lib/webAccess) serves remote people: neither local hardware nor the host's MCP sessions are theirs to use.
+  if (ctx.webAccess) {
+    const { mcpConnectionManager: _ignored, ...rest } = deps;
+    return { ...rest, registry: deps.registry.withoutHostSessions() };
+  }
+  return deps;
 }
 
 export function sendMediaError(res: Response, error: unknown, scope: string): void {
@@ -69,7 +74,7 @@ export function registerMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext, o
   app.get("/api/media/catalog", async (req: Request, res: Response) => {
     const d = deps();
     const kind = KINDS.find((k) => k === req.query.kind);
-    const keys = await MediaKeySnapshot.load(d.configFile, d.env ?? process.env);
+    const keys = await MediaKeySnapshot.load(d.configFile, d.env ?? process.env, d.mcpConnectionManager);
     res.json(buildMediaCatalog(d.registry, keys, kind, await loadVendorLogos(ctx.rootDir)));
   });
 

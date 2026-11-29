@@ -32,6 +32,12 @@ function adapterEntry(adapter: MediaProviderAdapter, keys: MediaKeySnapshot, log
       source: resolved.extraSources[f.name] ?? "none",
       ...(f.secret ? {} : { value: resolved.extra[f.name] ?? null }),
     })),
+    ...(cred.mcpProvider ? {
+      mcpProvider: cred.mcpProvider,
+      mcpState: resolved.mcpState ?? ("disconnected" as const),
+      mcpExecutable: resolved.mcpExecutable ?? true,
+      ...(resolved.mcpLockReason ? { mcpLockReason: resolved.mcpLockReason } : {}),
+    } : {}),
     modelCount: adapter.listModels().length,
   };
 }
@@ -51,6 +57,7 @@ function modelEntry(model: MediaCatalogModel, keys: MediaKeySnapshot, logos: Ven
     docsUrl: spec.docsUrl,
     hasKey: keys.hasKey(adapter),
     keyless: adapter.credential.keyless === true,
+    ...(adapter.credential.mcpProvider ? { mcpProvider: adapter.credential.mcpProvider } : {}),
   }));
   return {
     id: model.id,

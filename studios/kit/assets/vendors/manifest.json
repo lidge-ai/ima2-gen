@@ -996,7 +996,34 @@
       "retrievedAt": "2026-11-26",
       "license": "Logo usage terms were not identified in the examined source; publication alone does not establish reuse permission.",
       "modifications": "none (files saved as served); symbol mark higgsfield-mark.png from the site icon https://higgsfield.ai/icon.png (retrieved 2026-11-26 via Aside, original bytes)",
-      "aliases": []
+      "aliases": [
+        "higgsfield-mcp"
+      ]
+    },
+    {
+      "id": "runway",
+      "name": "Runway",
+      "files": [
+        {
+          "file": "runway-mark.svg",
+          "variant": "mark",
+          "format": "svg",
+          "width": 32,
+          "height": 32,
+          "shape": "mark",
+          "sourceKind": "site-asset",
+          "ink": "dark"
+        }
+      ],
+      "sourceUrl": "https://runwayml.com/",
+      "pageUrl": "https://runwayml.com/",
+      "firstParty": false,
+      "retrievedAt": "2026-11-29",
+      "license": "Referential geometric monogram to identify Runway as a provider.",
+      "modifications": "monochrome geometric R mark",
+      "aliases": [
+        "runway-mcp"
+      ]
     },
     {
       "id": "byteplus",

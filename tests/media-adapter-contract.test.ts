@@ -53,14 +53,15 @@ for (const adapter of subjects) {
     // Codes are "<ERROR_PREFIX>_<REASON>" (contract.ts), so the prefix itself has no trailing underscore.
     assert.match(adapter.errorPrefix, /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/, "errorPrefix like FAL or TOPAZ_VIDEO, without a trailing underscore");
     assert.ok(adapter.label.trim());
-    assert.ok(adapter.route === "direct" || adapter.route === "aggregator" || adapter.route === "local");
+    assert.ok(adapter.route === "direct" || adapter.route === "aggregator" || adapter.route === "local" || adapter.route === "mcp");
     // A local route runs on the user's own machine: it cannot also require a provider key.
     if (adapter.route === "local") assert.equal(adapter.credential.keyless, true, "a local route is keyless");
+    if (adapter.route === "mcp") assert.ok(Boolean(adapter.credential.mcpProvider), "an mcp route declares credential.mcpProvider");
     assert.ok(["url", "inline", "upload"].includes(adapter.inputTransport));
     if (adapter.inputTransport === "upload") assert.equal(typeof adapter.uploadInput, "function");
     const cred = adapter.credential;
     assert.match(cred.keyVocabulary, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-    if (!cred.keyless) assert.ok(cred.envVars.length > 0);
+    if (!cred.keyless && !cred.mcpProvider) assert.ok(cred.envVars.length > 0);
     for (const v of cred.envVars) assert.match(v, /^[A-Z][A-Z0-9_]*$/);
     assert.match(cred.configKey, /^[a-zA-Z][a-zA-Z0-9]*$/);
     assert.ok(https(cred.consoleUrl), "consoleUrl must be https");
@@ -106,8 +107,12 @@ for (const adapter of subjects) {
   });
 
   for (const [status, expected] of [[401, "auth"], [429, "rate-limit"]] as const) {
-    // A keyless local route has no provider key to leak and no provider rate limit; its own suite covers its refusals.
-    const skip = adapter.credential.keyless ? "keyless local route: no provider key or rate limit to classify" : false;
+    // Keyless local and MCP session routes do not send API keys over raw HTTP statusFetch; dedicated suites cover them.
+    const skip = adapter.credential.keyless
+      ? "keyless local route: no provider key or rate limit to classify"
+      : adapter.route === "mcp"
+        ? "mcp route: communicates via McpConnectionManager rather than raw HTTP statusFetch"
+        : false;
     test(`${adapter.id}: HTTP ${status} on submit is classified ${expected} through ctx.fetch, without the key`, { skip }, async () => {
       const model = adapter.listModels()[0]!;
       const calls: string[] = [];
