@@ -30,8 +30,10 @@ import {
 import { resolveMediaRegistry } from "../lib/providers/media/custom/resolve.ts";
 import { MediaKeySnapshot } from "../lib/providers/media/credentials.ts";
 import { MediaRegistry } from "../lib/providers/media/registry.ts";
+import { materializeOutput } from "../lib/providers/media/runnerOutputs.ts";
 import { registerMediaProviderRoutes } from "../routes/mediaProviders.ts";
 import { mediaKeyStatuses } from "../routes/mediaKeys.ts";
+import { mountKeyRoutes } from "../routes/keys.ts";
 import { fakeSpec, makeFakeAdapter } from "./_mediaFakeAdapter.ts";
 
 const publicDns: DnsLookupFn = async (host) => {
@@ -440,4 +442,113 @@ test("routes/mediaProviders: CRUD, probe, mediaKeyStatuses integration, and 403 
 
   assert.equal((await fetch(`${webBase}/api/media/providers`)).status, 403);
   assert.equal((await fetch(`${webBase}/api/media/providers`, { method: "POST", body: "{}" })).status, 403);
+});
+
+test("3xx redirect SSRF is blocked on custom BYOK submit/poll and runnerOutputs materializeOutput", async () => {
+  const followed: string[] = [];
+  const redirectFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    followed.push(url);
+    assert.equal(init?.redirect, "manual");
+    return new Response("", { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
+  }) as typeof fetch;
+
+  const vidAdapter = createOpenAICompatibleAdapter({
+    id: "redir-test", label: "Redir Test", wireMode: "openai-videos", route: "aggregator",
+    baseUrl: "https://api.example.com/v1", apiKey: "sk-redir-123456",
+    models: [{ id: "acme/vid", kind: "video" }],
+  }, { dnsLookup: publicDns });
+
+  await assert.rejects(
+    () => vidAdapter.submit({ apiKey: "sk-redir-123456", fetch: redirectFetch }, { model: "acme/vid", task: "text-to-video", prompt: "x", inputs: [] }),
+    (err: unknown) => vidAdapter.normalizeError(err).code === "CUSTOM_REDIR_TEST_REDIRECT_BLOCKED",
+  );
+  await assert.rejects(
+    () => vidAdapter.poll({ apiKey: "sk-redir-123456", fetch: redirectFetch }, { providerJobId: "job-1" }),
+    (err: unknown) => vidAdapter.normalizeError(err).code === "CUSTOM_REDIR_TEST_REDIRECT_BLOCKED",
+  );
+  assert.equal(followed.some((u) => u.includes("169.254.169.254")), false);
+
+  // runnerOutputs blocks 302 redirects to cloud metadata and private loopback (when enforceSsrf without allowPrivateNetwork)
+  const dlCalls: string[] = [];
+  const dlFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input);
+    dlCalls.push(u);
+    assert.equal(init?.redirect, "manual");
+    if (u.includes("to-meta")) return new Response("", { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
+    if (u.includes("to-local-plain")) return new Response("", { status: 302, headers: { location: "http://127.0.0.1:4545/api/keys/status" } });
+    if (u.includes("to-local-tls")) return new Response("", { status: 302, headers: { location: "https://127.0.0.1:4545/api/keys/status" } });
+    return new Response("ok", { status: 200, headers: { "content-type": "image/png" } });
+  }) as typeof fetch;
+
+  const deps = { registry: new MediaRegistry([]), generatedDir: tmpdir(), configFile: "", inputsDir: tmpdir(), fetch: dlFetch, dnsLookup: publicDns };
+  await assert.rejects(
+    () => materializeOutput(deps, { kind: "image", url: "https://cdn.example.com/to-meta.png", mimeType: "image/png" }, new AbortController().signal),
+    /SSRF_METADATA_BLOCKED/,
+  );
+  await assert.rejects(
+    () => materializeOutput(deps, { kind: "image", url: "https://cdn.example.com/to-local-plain.png", mimeType: "image/png", downloadPolicy: { enforceSsrf: true } }, new AbortController().signal),
+    /INSECURE_URL/,
+  );
+  await assert.rejects(
+    () => materializeOutput(deps, { kind: "image", url: "https://cdn.example.com/to-local-tls.png", mimeType: "image/png", downloadPolicy: { enforceSsrf: true } }, new AbortController().signal),
+    /SSRF_PRIVATE_BLOCKED/,
+  );
+  assert.equal(dlCalls.some((u) => u.includes("169.254.169.254") || u.includes("127.0.0.1")), false);
+});
+
+test("PUT/DELETE /api/keys/:customId updates and clears customMediaProviders[idx].apiKey cleanly", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ima2-custom-byok-keys-"));
+  const configFile = join(dir, "config.json");
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+
+  await createCustomByokProvider(configFile, {
+    id: "my-together", preset: "together", models: [{ id: "flux/pro", kind: "image" }],
+  }, { dnsLookup: publicDns });
+
+  let lastAuth = "";
+  const app = express();
+  app.use(express.json());
+  mountKeyRoutes(app, { rootDir: dir, config: { storage: { configFile } } } as never, {
+    mediaRegistry: new MediaRegistry([]),
+    dnsLookup: publicDns,
+    env: {},
+    fetch: (async (_u, init) => {
+      lastAuth = new Headers(init?.headers).get("authorization") ?? "";
+      if (lastAuth === "Bearer sk-valid-custom-123456") {
+        return new Response(JSON.stringify({ data: [{ id: "flux-pro" }] }), { status: 200 });
+      }
+      return new Response("unauthorized", { status: 401 });
+    }) as typeof fetch,
+  });
+
+  const server = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  const badCtrl = await fetch(`${base}/api/keys/my-together`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ apiKey: "sk-bad\r\ninjected" }),
+  });
+  assert.equal(badCtrl.status, 400);
+
+  const rejected = await fetch(`${base}/api/keys/my-together`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ apiKey: "sk-wrong-key-123456" }),
+  });
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json() as { code: string }).code, "KEY_VALIDATION_FAILED");
+
+  const okPut = await fetch(`${base}/api/keys/my-together`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ apiKey: "sk-valid-custom-123456" }),
+  });
+  assert.equal(okPut.status, 200);
+  assert.equal(lastAuth, "Bearer sk-valid-custom-123456");
+  const savedAfterPut = await listCustomByokProviders(configFile);
+  assert.equal(savedAfterPut[0]!.apiKey, "sk-valid-custom-123456");
+
+  const delRes = await fetch(`${base}/api/keys/my-together`, { method: "DELETE" });
+  assert.equal(delRes.status, 200);
+  const savedAfterDel = await listCustomByokProviders(configFile);
+  assert.equal(savedAfterDel[0]!.apiKey, undefined);
 });

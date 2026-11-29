@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import type { RuntimeContext } from "../lib/runtimeContext.js";
 import { initVertexAuth, clearVertexAuth } from "../lib/vertexAuth.js";
 import { updateConfigFileAtomic } from "../lib/configFileStore.js";
-import { deleteMediaKey, mediaKeyStatuses, mediaVocabularyAdapter, putMediaKey, registerMediaKeyRoutes, type MediaKeyRouteOptions } from "./mediaKeys.js";
+import { deleteMediaKey, mediaKeyStatuses, putMediaKey, registerMediaKeyRoutes, resolveMediaVocabularyAdapter, type MediaKeyRouteOptions } from "./mediaKeys.js";
 
 type KeyProvider = "openai" | "xai" | "gemini" | "atlascloud" | "minimax" | "nai";
 
@@ -188,7 +188,7 @@ export function mountKeyRoutes(app: Express, ctx: RuntimeContext, mediaOptions: 
   app.put("/api/keys/:provider", async (req: Request<{ provider: string }>, res: Response) => {
     const { provider } = req.params;
     if (!isKeyProvider(provider)) {
-      const mediaAdapter = mediaVocabularyAdapter(provider, mediaOptions);
+      const mediaAdapter = await resolveMediaVocabularyAdapter(ctx, provider, mediaOptions);
       if (mediaAdapter) return putMediaKey(ctx, mediaAdapter, req.body, res, mediaOptions);
       return res.status(400).json({ ok: false, error: "Invalid provider", code: "INVALID_PROVIDER" });
     }
@@ -300,7 +300,7 @@ export function mountKeyRoutes(app: Express, ctx: RuntimeContext, mediaOptions: 
   app.delete("/api/keys/:provider", async (req: Request<{ provider: string }>, res: Response) => {
     const { provider } = req.params;
     if (!isKeyProvider(provider)) {
-      const mediaAdapter = mediaVocabularyAdapter(provider, mediaOptions);
+      const mediaAdapter = await resolveMediaVocabularyAdapter(ctx, provider, mediaOptions);
       if (mediaAdapter) return deleteMediaKey(ctx, mediaAdapter, res, mediaOptions);
       return res.status(400).json({ ok: false, error: "Invalid provider", code: "INVALID_PROVIDER" });
     }

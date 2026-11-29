@@ -71,13 +71,19 @@ function checkEnum(value: unknown, allowed: readonly string[], flag: string): st
   return text;
 }
 
-function secretValues(raw: string | undefined): string[] {
-  if (!raw || raw.startsWith("$")) return [];
-  return [raw];
+function collectSecrets(values: readonly (string | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const raw of values) {
+    if (!raw || raw.startsWith("$")) continue;
+    out.push(raw);
+    const bearer = /^Bearer\s+(\S+)$/i.exec(raw.trim());
+    if (bearer?.[1]) out.push(bearer[1]);
+  }
+  return out;
 }
 
 function buildAddBody(id: string, args: ParsedArgs): { body: Dict; secrets: string[] } {
-  const wire = checkEnum(args.wire, WIRE_FORMATS, "wire");
+  const wireMode = checkEnum(args.wire, WIRE_FORMATS, "wire");
   const route = checkEnum(args.route, ROUTE_KINDS, "route");
   const authHeader = checkEnum(args["auth-header"], AUTH_HEADERS, "auth-header");
   const headers = pairs(args.header);
@@ -88,7 +94,7 @@ function buildAddBody(id: string, args: ParsedArgs): { body: Dict; secrets: stri
     ...(typeof args.preset === "string" ? { preset: args.preset } : {}),
     ...(typeof args.label === "string" ? { label: args.label } : {}),
     ...(typeof args["base-url"] === "string" ? { baseUrl: args["base-url"] } : {}),
-    ...(wire ? { wire } : {}),
+    ...(wireMode ? { wireMode } : {}),
     ...(route ? { route } : {}),
     ...(apiKey !== undefined ? { apiKey } : {}),
     ...(authHeader ? { authHeader } : {}),
@@ -97,7 +103,7 @@ function buildAddBody(id: string, args: ParsedArgs): { body: Dict; secrets: stri
     ...(Object.keys(headers).length ? { headers } : {}),
     ...(models.length ? { models } : {}),
   };
-  return { body, secrets: secretValues(apiKey) };
+  return { body, secrets: collectSecrets([apiKey, ...Object.values(headers)]) };
 }
 
 async function removeProvider(base: string, id: string, args: ParsedArgs): Promise<Dict> {
@@ -129,19 +135,19 @@ export async function providerCommand(base: string, args: ParsedArgs): Promise<u
 
 function printPresetTable(presets: Dict[]): void {
   if (!presets.length) { out("(no provider presets)"); return; }
-  out("id  label  wire  route  baseUrl");
+  out("id  label  wireMode  route  baseUrl");
   for (const p of presets) {
-    out(`${String(p.id ?? "")}  ${String(p.label ?? "")}  ${String(p.wire ?? "")}  ${String(p.route ?? "")}  ${String(p.baseUrl ?? "")}`);
+    out(`${String(p.id ?? "")}  ${String(p.label ?? "")}  ${String(p.wireMode ?? "")}  ${String(p.route ?? "")}  ${String(p.baseUrl ?? "")}`);
   }
 }
 
 function printProviderTable(providers: Dict[]): void {
   if (!providers.length) { out("(no custom providers configured)"); return; }
-  out("id  label  wire  route  baseUrl  key  models");
+  out("id  label  wireMode  route  baseUrl  key  models");
   for (const p of providers) {
-    const key = typeof p.maskedKey === "string" && p.maskedKey ? p.maskedKey : p.keyOptional ? "optional" : p.hasKey ? "yes" : "no";
+    const key = typeof p.apiKey === "string" && p.apiKey ? p.apiKey : p.keyOptional ? "optional" : p.hasApiKey ? "yes" : "no";
     const count = Array.isArray(p.models) ? p.models.length : 0;
-    out(`${String(p.id ?? "")}  ${String(p.label ?? "")}  ${String(p.wire ?? "")}  ${String(p.route ?? "")}  ${String(p.baseUrl ?? "")}  ${key}  ${count}`);
+    out(`${String(p.id ?? "")}  ${String(p.label ?? "")}  ${String(p.wireMode ?? "")}  ${String(p.route ?? "")}  ${String(p.baseUrl ?? "")}  ${key}  ${count}`);
   }
 }
 

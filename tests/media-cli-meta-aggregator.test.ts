@@ -6,11 +6,17 @@ import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import express from "express";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMediaMcpServer } from "../bin/lib/mcpServer.js";
 import { parseModelSpec } from "../bin/lib/media/providerCmd.js";
+import type { DnsLookupFn } from "../lib/providers/media/custom/ssrf.js";
 import { buildMediaToolDescriptors } from "../lib/providers/media/toolSchema.js";
+import { registerMcpConnectionRoutes } from "../routes/mcpConnections.js";
+import { registerMediaProviderRoutes } from "../routes/mediaProviders.js";
+
+const publicDns: DnsLookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
 
 const RM_OPTS = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
 const root = await mkdtemp(join(tmpdir(), "ima2-cli-meta-agg-"));
@@ -86,15 +92,16 @@ function handlePolicyAndCatalog(method: string, url: string, raw: string, res: S
 function handleProvidersAndMcp(method: string, url: string, raw: string, res: ServerResponse): boolean {
   if (url === "/api/media/providers" && method === "GET") {
     sendJson(res, {
-      presets: [{ id: "openrouter", label: "OpenRouter", wire: "openai-chat-image", route: "aggregator", baseUrl: "https://openrouter.ai/api/v1" }],
-      providers: [{ id: "my-proxy", label: "My Proxy", wire: "openai-images", route: "aggregator", baseUrl: "https://proxy.example/v1", maskedKey: "sk-...1234", apiKey: "sk-live-secret-99999999", models: [{ id: "openai/gpt-image-2" }] }],
+      ok: true,
+      presets: [{ id: "together", label: "Together AI", wireMode: "openai-images", route: "aggregator", baseUrl: "https://api.together.xyz/v1" }],
+      providers: [{ id: "my-proxy", label: "My Proxy", wireMode: "openai-images", route: "aggregator", baseUrl: "https://proxy.example/v1", apiKey: "sk-l****9999", apiKeySource: "config", hasApiKey: true, models: [{ id: "openai/gpt-image-2" }] }],
     });
     return true;
   }
   if (url === "/api/media/providers" && method === "POST") {
-    const body = JSON.parse(raw) as { id: string; apiKey?: string };
+    const body = JSON.parse(raw) as { id: string; apiKey?: string; headers?: Record<string, string> };
     if (body.id === "echo-secret") {
-      sendJson(res, { ok: false, code: "PROVIDER_BAD", error: `rejected ${body.apiKey ?? ""}` }, 400);
+      sendJson(res, { ok: false, code: "PROVIDER_BAD", error: `rejected ${body.apiKey ?? ""} ${Object.values(body.headers ?? {}).join(" ")}` }, 400);
       return true;
     }
     sendJson(res, { ok: true, provider: body }, 201);
@@ -105,15 +112,20 @@ function handleProvidersAndMcp(method: string, url: string, raw: string, res: Se
     return true;
   }
   if (url === "/api/media/providers/my-proxy" && method === "DELETE") {
-    sendJson(res, { ok: true, removed: "my-proxy" });
+    sendJson(res, { ok: true, id: "my-proxy" });
     return true;
   }
   if (url === "/api/mcp/custom-providers" && method === "POST") {
-    sendJson(res, { ok: true, provider: JSON.parse(raw) }, 201);
+    const body = JSON.parse(raw) as { id: string; bearerToken?: string; env?: Record<string, string> };
+    if (body.id === "echo-mcp-secret") {
+      sendJson(res, { error: { code: "MCP_BAD", message: `rejected ${body.bearerToken ?? ""} ${Object.values(body.env ?? {}).join(" ")}` } }, 400);
+      return true;
+    }
+    sendJson(res, { ok: true, provider: body }, 201);
     return true;
   }
   if (url === "/api/mcp/custom-providers/my-mcp" && method === "DELETE") {
-    sendJson(res, { ok: true, removed: "my-mcp" });
+    sendJson(res, { ok: true, id: "my-mcp" });
     return true;
   }
   if (url === "/api/mcp/providers/my-mcp/status" && method === "GET") {
@@ -209,16 +221,16 @@ test("ima2 media provider presets, list, add, test, remove, and secret scrubbing
   await withServer(async (base, calls) => {
     const presets = await runCli(base, ["provider", "presets"]);
     assert.equal(presets.code, 0, presets.stderr);
-    assert.match(presets.stdout, /openrouter\s+OpenRouter/);
+    assert.match(presets.stdout, /together\s+Together AI\s+openai-images/);
 
     const listed = await runCli(base, ["provider", "list"]);
     assert.equal(listed.code, 0, listed.stderr);
-    assert.match(listed.stdout, /my-proxy\s+My Proxy/);
+    assert.match(listed.stdout, /my-proxy\s+My Proxy\s+openai-images.*sk-l\*\*\*\*9999/);
 
     const added = await runCli(base, [
-      "provider", "add", "my-proxy", "--preset", "openrouter", "--label", "My Proxy",
+      "provider", "add", "my-proxy", "--preset", "together", "--label", "My Proxy",
       "--base-url", "https://proxy.example/v1", "--wire", "openai-images", "--route", "aggregator",
-      "--api-key", "$OPENROUTER_API_KEY", "--auth-header", "bearer", "--key-optional", "--allow-private-network",
+      "--api-key", "$TOGETHER_API_KEY", "--auth-header", "bearer", "--key-optional", "--allow-private-network",
       "--header", "X-Title=ima2", "--header", "HTTP-Referer=https://ima2.local",
       "--model", "openai/gpt-image-2=gpt-image-2:image:0.015",
       "--model", "custom/flux=flux-schnell:image:0.003", "--json",
@@ -226,17 +238,25 @@ test("ima2 media provider presets, list, add, test, remove, and secret scrubbing
     assert.equal(added.code, 0, added.stderr);
     const posted = JSON.parse(calls.find((c) => c.method === "POST" && c.url === "/api/media/providers")!.body);
     assert.equal(posted.id, "my-proxy");
-    assert.equal(posted.preset, "openrouter");
-    assert.equal(posted.apiKey, "$OPENROUTER_API_KEY");
+    assert.equal(posted.preset, "together");
+    assert.equal(posted.wireMode, "openai-images");
+    assert.equal(posted.wire, undefined);
+    assert.equal(posted.apiKey, "$TOGETHER_API_KEY");
     assert.equal(posted.keyOptional, true);
     assert.equal(posted.allowPrivateNetwork, true);
     assert.deepEqual(posted.headers, { "X-Title": "ima2", "HTTP-Referer": "https://ima2.local" });
     assert.equal(posted.models.length, 2);
     assert.equal(posted.models[1].priceUsd, 0.003);
 
-    const leaked = await runCli(base, ["provider", "add", "echo-secret", "--api-key", "sk-supersecretvalue123456", "--json"]);
+    const leaked = await runCli(base, [
+      "provider", "add", "echo-secret",
+      "--api-key", "sk-supersecretvalue123456",
+      "--header", "X-Tenant-Token=hdr-secret-987654321",
+      "--json",
+    ]);
     assert.notEqual(leaked.code, 0);
     assert.ok(!`${leaked.stdout}${leaked.stderr}`.includes("sk-supersecretvalue123456"));
+    assert.ok(!`${leaked.stdout}${leaked.stderr}`.includes("hdr-secret-987654321"));
 
     const tested = await runCli(base, ["provider", "test", "my-proxy"]);
     assert.equal(tested.code, 0, tested.stderr);
@@ -248,7 +268,7 @@ test("ima2 media provider presets, list, add, test, remove, and secret scrubbing
 
     const removed = await runCli(base, ["provider", "remove", "my-proxy", "--yes", "--json"]);
     assert.equal(removed.code, 0, removed.stderr);
-    assert.equal(JSON.parse(removed.stdout).removed, "my-proxy");
+    assert.equal(JSON.parse(removed.stdout).id, "my-proxy");
 
     const badYes = await runCli(base, ["provider", "list", "--yes"]);
     assert.notEqual(badYes.code, 0);
@@ -269,13 +289,21 @@ test("ima2 media mcp add (http & stdio) and mcp remove with confirmation guard",
     const httpBody = JSON.parse(calls.filter((c) => c.method === "POST" && c.url === "/api/mcp/custom-providers")[0]!.body);
     assert.equal(httpBody.transport, "http");
     assert.equal(httpBody.endpoint, "https://mcp.example/v1");
-    assert.deepEqual(httpBody.tools, { image: "gen_image", video: "gen_video", audio: "gen_audio", poll: "get_task" });
-    assert.deepEqual(httpBody.fields, { jobId: "data.id", status: "data.status", output: "data.url" });
+    assert.equal(httpBody.authMode, "bearer");
+    assert.equal(httpBody.bearerToken, "$MCP_TOKEN");
+    assert.equal(httpBody.auth, undefined);
+    assert.equal(httpBody.token, undefined);
+    assert.equal(httpBody.fields, undefined);
+    assert.deepEqual(httpBody.tools, {
+      generateImage: "gen_image", generateVideo: "gen_video", generateAudio: "gen_audio", poll: "get_task",
+      jobIdField: "data.id", statusField: "data.status", outputField: "data.url",
+    });
     assert.equal(httpBody.models[0].id, "custom/mcp-img");
 
     const stdioAdd = await runCli(base, [
       "mcp", "add", "local-mcp", "--transport", "stdio", "--command", "npx",
-      "--arg", "-y", "--arg", "@example/media-mcp", "--env", "API_KEY=demo", "--json",
+      "--arg", "-y", "--arg", "@example/media-mcp", "--env", "API_KEY=demo",
+      "--image-tool", "gen_image", "--model", "custom/local-img:image", "--json",
     ]);
     assert.equal(stdioAdd.code, 0, stdioAdd.stderr);
     const stdioBody = JSON.parse(calls.filter((c) => c.method === "POST" && c.url === "/api/mcp/custom-providers")[1]!.body);
@@ -283,14 +311,110 @@ test("ima2 media mcp add (http & stdio) and mcp remove with confirmation guard",
     assert.deepEqual(stdioBody.args, ["-y", "@example/media-mcp"]);
     assert.deepEqual(stdioBody.env, { API_KEY: "demo" });
 
+    const leakedEnv = await runCli(base, [
+      "mcp", "add", "echo-mcp-secret", "--transport", "stdio", "--command", "node",
+      "--env", "SECRET_KEY=mcp-env-secret-87654321", "--image-tool", "gen_image",
+      "--model", "custom/s:image", "--json",
+    ]);
+    assert.notEqual(leakedEnv.code, 0);
+    assert.ok(!`${leakedEnv.stdout}${leakedEnv.stderr}`.includes("mcp-env-secret-87654321"));
+
     const denied = await runCli(base, ["mcp", "remove", "my-mcp"]);
     assert.notEqual(denied.code, 0);
     assert.match(denied.stderr, /MEDIA_CONFIRM_REQUIRED/);
 
     const removed = await runCli(base, ["mcp", "remove", "my-mcp", "--yes", "--json"]);
     assert.equal(removed.code, 0, removed.stderr);
-    assert.equal(JSON.parse(removed.stdout).removed, "my-mcp");
+    assert.equal(JSON.parse(removed.stdout).id, "my-mcp");
   });
+});
+
+test("real-route CLI integration: registerMediaProviderRoutes & registerMcpConnectionRoutes accept CLI payloads end-to-end", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ima2-cli-real-routes-"));
+  const configFile = join(dir, "config.json");
+  t.after(() => rm(dir, RM_OPTS));
+
+  const app = express();
+  app.use(express.json());
+  app.get("/api/health", (_req, res) => { res.json({ ok: true, version: "test" }); });
+  const ctx = {
+    config: {
+      storage: { configFile, configDir: dir },
+      mcp: { enabledProviders: ["runway"], tokenDir: dir, snapshotDir: dir },
+    },
+    mcpConnectionManager: {
+      status: (id: string) => ({ provider: id, state: "disconnected" as const }),
+      disconnect: async (id: string) => ({ provider: id, state: "disconnected" as const }),
+      setCustomProviders: () => undefined,
+    },
+  };
+  registerMediaProviderRoutes(app, ctx as never, {
+    dnsLookup: publicDns,
+    env: { TOGETHER_API_KEY: "sk-together-real-123456" },
+    fetch: (async () => new Response(JSON.stringify({ data: [{ id: "flux-pro" }] }), { status: 200 })) as typeof fetch,
+  });
+  registerMcpConnectionRoutes(app, ctx as never, { dnsLookup: publicDns });
+
+  const server = createServer(app);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const base = `http://127.0.0.1:${addr.port}`;
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  // Custom BYOK provider CLI against real registerMediaProviderRoutes
+  const presets = await runCli(base, ["provider", "presets"]);
+  assert.equal(presets.code, 0, presets.stderr);
+  assert.match(presets.stdout, /together\s+Together AI\s+openai-images/);
+
+  const provAdd = await runCli(base, [
+    "provider", "add", "my-together", "--preset", "together", "--wire", "openai-images",
+    "--api-key", "$TOGETHER_API_KEY", "--model", "flux/pro=flux-pro:image:0.02", "--json",
+  ]);
+  assert.equal(provAdd.code, 0, provAdd.stderr);
+  const provAddJson = JSON.parse(provAdd.stdout) as { ok: boolean; provider: { id: string; wireMode: string; hasApiKey: boolean } };
+  assert.equal(provAddJson.ok, true);
+  assert.equal(provAddJson.provider.wireMode, "openai-images");
+  assert.equal(provAddJson.provider.hasApiKey, true);
+
+  const provList = await runCli(base, ["provider", "list"]);
+  assert.equal(provList.code, 0, provList.stderr);
+  assert.match(provList.stdout, /my-together\s+Together AI\s+openai-images.*\$TOGETHER_API_KEY/);
+
+  const provTest = await runCli(base, ["provider", "test", "my-together"]);
+  assert.equal(provTest.code, 0, provTest.stderr);
+  assert.match(provTest.stdout, /ok:yes status:200.*models:1/);
+
+  const provRm = await runCli(base, ["provider", "remove", "my-together", "--yes", "--json"]);
+  assert.equal(provRm.code, 0, provRm.stderr);
+  assert.equal(JSON.parse(provRm.stdout).id, "my-together");
+
+  // Custom MCP provider CLI against real registerMcpConnectionRoutes
+  const mcpAdd = await runCli(base, [
+    "mcp", "add", "real-mcp", "--transport", "http", "--label", "Real MCP",
+    "--endpoint", "https://mcp.example.com/mcp", "--auth", "bearer", "--token", "$REAL_MCP_TOKEN",
+    "--image-tool", "create_img", "--poll-tool", "poll_job",
+    "--job-id-field", "job.id", "--status-field", "job.state", "--output-field", "job.url",
+    "--model", "custom/real-img=real-img-v1:image:0.01", "--json",
+  ]);
+  assert.equal(mcpAdd.code, 0, mcpAdd.stderr);
+  const mcpAddJson = JSON.parse(mcpAdd.stdout) as { ok: boolean; provider: { id: string; authMode: string; tools: Record<string, string> } };
+  assert.equal(mcpAddJson.ok, true);
+  assert.equal(mcpAddJson.provider.authMode, "bearer");
+  assert.equal(mcpAddJson.provider.tools.generateImage, "create_img");
+  assert.equal(mcpAddJson.provider.tools.jobIdField, "job.id");
+
+  const mcpList = await runCli(base, ["mcp", "status"]);
+  assert.equal(mcpList.code, 0, mcpList.stderr);
+  assert.match(mcpList.stdout, /real-mcp\s+disconnected\s+yes\s+yes/);
+
+  const mcpRm = await runCli(base, ["mcp", "remove", "real-mcp", "--yes", "--json"]);
+  assert.equal(mcpRm.code, 0, mcpRm.stderr);
+  assert.equal(JSON.parse(mcpRm.stdout).id, "real-mcp");
 });
 
 test("MCP server dispatches media_providers, media_provider_test, policy overrides, and custom MCP providers", async () => {

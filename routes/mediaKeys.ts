@@ -5,6 +5,8 @@ import { redactSecrets } from "../lib/providers/media/redact.js";
 import { loadVendorLogos, type VendorLogos } from "../lib/providers/media/vendorAssets.js";
 import { getMediaRegistry, type MediaRegistry } from "../lib/providers/media/registry.js";
 import { resolveMediaRegistry } from "../lib/providers/media/custom/resolve.js";
+import type { DnsLookupFn } from "../lib/providers/media/custom/ssrf.js";
+import { parseEnvVarRef, readCustomByokProviders, resolvePolymorphicSecret, resolveUpdatedApiKey } from "../lib/providers/media/custom/store.js";
 import { updateConfigFileAtomic } from "../lib/configFileStore.js";
 import type { RuntimeContext } from "../lib/runtimeContext.js";
 
@@ -12,6 +14,7 @@ export interface MediaKeyRouteOptions {
   mediaRegistry?: MediaRegistry;
   /** Transport for adapter.validateKey; tests inject a fake. */
   fetch?: typeof fetch;
+  dnsLookup?: DnsLookupFn;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -35,6 +38,22 @@ export function mediaVocabularyAdapter(vocabulary: string, options: MediaKeyRout
   return mediaKeyVocabularies(registryOf(options).listAdapters()).get(vocabulary);
 }
 
+/** Resolves built-in and (on local installs) custom BYOK adapters for a media-only key vocabulary. */
+export async function resolveMediaVocabularyAdapter(
+  ctx: RuntimeContext,
+  vocabulary: string,
+  options: MediaKeyRouteOptions = {},
+): Promise<MediaProviderAdapter | undefined> {
+  if (isLegacy(vocabulary)) return undefined;
+  const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
+  const registry = resolveMediaRegistry(registryOf(options), fileConfig, {
+    webAccess: Boolean(ctx.webAccess),
+    dnsLookup: options.dnsLookup,
+    env: options.env,
+  });
+  return mediaKeyVocabularies(registry.listAdapters()).get(vocabulary);
+}
+
 function adaptersFor(vocabulary: string, registry: MediaRegistry): string[] {
   return registry.listAdapters().filter((a) => a.credential.keyVocabulary === vocabulary).map((a) => a.id);
 }
@@ -42,7 +61,11 @@ function adaptersFor(vocabulary: string, registry: MediaRegistry): string[] {
 /** Status entries for media vocabularies, merged into GET /api/keys/status. */
 export async function mediaKeyStatuses(ctx: RuntimeContext, options: MediaKeyRouteOptions = {}): Promise<Record<string, unknown>> {
   const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
-  const registry = resolveMediaRegistry(registryOf(options), fileConfig, { webAccess: Boolean(ctx.webAccess) });
+  const registry = resolveMediaRegistry(registryOf(options), fileConfig, {
+    webAccess: Boolean(ctx.webAccess),
+    dnsLookup: options.dnsLookup,
+    env: options.env,
+  });
   const env = options.env ?? process.env;
   const out: Record<string, unknown> = {};
   for (const [vocabulary, adapter] of mediaKeyVocabularies(registry.listAdapters())) {
@@ -116,25 +139,41 @@ function fail(res: Response, status: number, code: string, error: string, catego
 /** PUT /api/keys/:vocabulary for a media-only vocabulary. Body: { apiKey, extra? }. */
 export async function putMediaKey(ctx: RuntimeContext, adapter: MediaProviderAdapter, body: unknown, res: Response, options: MediaKeyRouteOptions = {}) {
   const cred = adapter.credential;
+  const env = options.env ?? process.env;
   const { apiKey, extra: rawExtra } = (body ?? {}) as { apiKey?: unknown; extra?: unknown };
   if (typeof apiKey !== "string" || !apiKey.trim()) return fail(res, 400, "MISSING_KEY", "Missing apiKey");
   const key = apiKey.trim();
   if (key.length > MAX_KEY_CHARS) return fail(res, 400, "KEY_TOO_LARGE", "API key too large");
+  if (/[\r\n\0]/.test(key)) return fail(res, 400, "INVALID_KEY_FORMAT", "API key contains invalid control characters");
   if (cred.keyPrefix && !key.startsWith(cred.keyPrefix)) return fail(res, 400, "INVALID_KEY_FORMAT", `Invalid key format for ${cred.keyVocabulary}: expected prefix ${cred.keyPrefix}`);
   const extra = readExtra(rawExtra, adapter);
   if (typeof extra === "string") return fail(res, 400, "INVALID_EXTRA", extra);
   const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
+  const isCustomByok = !ctx.webAccess && readCustomByokProviders(fileConfig).some((p) => p.id === cred.keyVocabulary);
   const merged = { ...(storedExtras(fileConfig, cred.keyVocabulary) as Record<string, string>), ...extra };
-  const missing = (cred.extraFields ?? []).filter((f) => f.required && !merged[f.name] && !(options.env ?? process.env)[f.envVar]).map((f) => f.name);
+  const missing = (cred.extraFields ?? []).filter((f) => f.required && !merged[f.name] && !env[f.envVar]).map((f) => f.name);
   if (missing.length) return fail(res, 400, "MISSING_EXTRA", `Missing required fields: ${missing.join(", ")}`);
-  const rejected = await validateWithAdapter(adapter, key, merged, options);
+  const envVarRef = isCustomByok ? parseEnvVarRef(key) : undefined;
+  const effectiveKey = envVarRef ? (resolvePolymorphicSecret(key, env).value ?? "") : key;
+  if (envVarRef && !effectiveKey) return fail(res, 400, "KEY_VALIDATION_FAILED", `Environment variable ${envVarRef} is not set`);
+  const rejected = await validateWithAdapter(adapter, effectiveKey, merged, options);
   if (rejected !== null) return fail(res, 400, "KEY_VALIDATION_FAILED", `API key validation failed: ${rejected}`);
   await updateConfigFileAtomic(ctx.config.storage.configFile, (existing) => {
+    const customList = !ctx.webAccess ? readCustomByokProviders(existing) : [];
+    const customIdx = customList.findIndex((p) => p.id === cred.keyVocabulary);
+    if (customIdx >= 0) {
+      const validatedKey = resolveUpdatedApiKey(key, customList[customIdx]!.apiKey);
+      const next = [...customList];
+      next[customIdx] = { ...customList[customIdx]!, ...(validatedKey !== undefined ? { apiKey: validatedKey } : {}) };
+      existing.customMediaProviders = next;
+      delete existing[cred.configKey];
+      return;
+    }
     existing[cred.configKey] = key;
     const all = existing.mediaKeyExtras && typeof existing.mediaKeyExtras === "object" ? existing.mediaKeyExtras as Record<string, unknown> : {};
     existing.mediaKeyExtras = { ...all, [cred.keyVocabulary]: merged };
   });
-  return res.json({ ok: true, provider: cred.keyVocabulary, source: "config", valid: true });
+  return res.json({ ok: true, provider: cred.keyVocabulary, source: envVarRef ? "env" : "config", valid: true });
 }
 
 export async function deleteMediaKey(ctx: RuntimeContext, adapter: MediaProviderAdapter, res: Response, options: MediaKeyRouteOptions = {}) {
@@ -145,6 +184,16 @@ export async function deleteMediaKey(ctx: RuntimeContext, adapter: MediaProvider
     delete existing[cred.configKey];
     const all = existing.mediaKeyExtras;
     if (all && typeof all === "object") delete (all as Record<string, unknown>)[cred.keyVocabulary];
+    if (!ctx.webAccess) {
+      const customList = readCustomByokProviders(existing);
+      const customIdx = customList.findIndex((p) => p.id === cred.keyVocabulary);
+      if (customIdx >= 0) {
+        const { apiKey: _removed, ...rest } = customList[customIdx]!;
+        const next = [...customList];
+        next[customIdx] = rest;
+        existing.customMediaProviders = next;
+      }
+    }
   });
   return res.json({ ok: true, provider: cred.keyVocabulary, removed: true });
 }
@@ -178,22 +227,27 @@ async function validateMediaKey(ctx: RuntimeContext, adapter: MediaProviderAdapt
 
 /** Routes that do not collide with routes/keys.ts's /api/keys/:provider handlers. */
 export function registerMediaKeyRoutes(app: Express, ctx: RuntimeContext, options: MediaKeyRouteOptions = {}) {
-  app.get("/api/keys/vocabulary", async (_req: Request, res: Response) => {
+  const resolveReg = async () => {
     const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
-    const registry = resolveMediaRegistry(registryOf(options), fileConfig, { webAccess: Boolean(ctx.webAccess) });
+    return resolveMediaRegistry(registryOf(options), fileConfig, {
+      webAccess: Boolean(ctx.webAccess),
+      dnsLookup: options.dnsLookup,
+      env: options.env,
+    });
+  };
+  app.get("/api/keys/vocabulary", async (_req: Request, res: Response) => {
+    const registry = await resolveReg();
     res.json({ vocabularies: vocabularyList(registry, await loadVendorLogos(ctx.rootDir)) });
   });
   app.post("/api/keys/:vocabulary/validate", async (req: Request<{ vocabulary: string }>, res: Response) => {
-    const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
-    const registry = resolveMediaRegistry(registryOf(options), fileConfig, { webAccess: Boolean(ctx.webAccess) });
+    const registry = await resolveReg();
     const adapter = mediaKeyVocabularies(registry.listAdapters()).get(req.params.vocabulary);
     if (!adapter) return fail(res, 400, "INVALID_PROVIDER", "Invalid provider");
     return validateMediaKey(ctx, adapter, req.params.vocabulary, req.body, res, options);
   });
   // Extra fields alone (region, endpoint id), for any vocabulary including the legacy six.
   app.put("/api/keys/:vocabulary/extra", async (req: Request<{ vocabulary: string }>, res: Response) => {
-    const fileConfig = await readConfigFileSafe(ctx.config.storage.configFile);
-    const registry = resolveMediaRegistry(registryOf(options), fileConfig, { webAccess: Boolean(ctx.webAccess) });
+    const registry = await resolveReg();
     const adapter = mediaKeyVocabularies(registry.listAdapters()).get(req.params.vocabulary);
     if (!adapter) return fail(res, 400, "INVALID_PROVIDER", "Invalid provider");
     const extra = readExtra(req.body?.extra, adapter);

@@ -59,7 +59,15 @@ export function MediaModelPicker({ kind }: { kind?: ClassicKind }) {
       {catalog.status === "ready" && !model ? (
         <p className="media-inputs media-inputs--problem" role="alert">{t("mediaPicker.missingModel")}</p>
       ) : null}
-      {model ? <MediaModelSettings model={model} selection={shown} adapters={catalog.adapters} routingPolicy={catalog.routingPolicy} /> : null}
+      {model ? (
+        <MediaModelSettings
+          model={model}
+          selection={shown}
+          adapters={catalog.adapters}
+          routingPolicy={catalog.routingPolicy}
+          routingPolicySource={catalog.routingPolicySource}
+        />
+      ) : null}
     </div>
   );
 }

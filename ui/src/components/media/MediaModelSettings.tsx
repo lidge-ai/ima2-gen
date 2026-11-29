@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { useI18n } from "../../i18n";
 import type { MediaAdapter, MediaModel, MediaRoute } from "../../lib/mediaCatalog";
-import { setMediaRoutingPolicy } from "../../lib/mediaCatalogStore";
+import { fetchMediaRoutingPolicy, setMediaRoutingPolicy, type MediaRoutingPolicySource } from "../../lib/mediaCatalogStore";
 import { audioUse, sizeChoices, taskParams } from "../../lib/mediaForm";
 import { candidateRoutes, cheapestRoute, lowestPrice, resolveRoute, type MediaRoutingPolicy, type ResolvedRoute } from "../../lib/mediaRoutes";
 import { parseSeed, reconcileSelection, type Adjustment, type MediaSelection } from "../../lib/mediaSelection";
@@ -102,18 +102,22 @@ function RouteChoice({
   selection,
   resolved,
   routingPolicy,
+  routingPolicySource,
   update,
 }: {
   model: MediaModel;
   selection: MediaSelection;
   resolved: ResolvedRoute;
   routingPolicy: MediaRoutingPolicy;
+  routingPolicySource: MediaRoutingPolicySource;
   update: Update;
 }) {
   const { t } = useI18n();
   const name = useId();
   const policyId = useId();
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyError, setPolicyError] = useState("");
+  useEffect(() => { void fetchMediaRoutingPolicy(); }, []);
   const routes = candidateRoutes(model, selection.task, routingPolicy);
   if (routes.length < 2) {
     const only = routes[0] ?? resolved.route;
@@ -125,6 +129,7 @@ function RouteChoice({
     );
   }
   const auto = selection.routeMode === "auto";
+  const envLocked = routingPolicySource === "env";
   const pin = (route: MediaRoute | null) => {
     const target = route ?? resolveRoute(model, { routeMode: "auto", task: selection.task }, routingPolicy)?.route;
     if (!target) return;
@@ -132,9 +137,14 @@ function RouteChoice({
     update(next.selection, next.adjusted);
   };
   const changePolicy = (next: MediaRoutingPolicy) => {
-    if (savingPolicy || next === routingPolicy) return;
+    if (envLocked || savingPolicy || next === routingPolicy) return;
     setSavingPolicy(true);
-    void setMediaRoutingPolicy(next).finally(() => setSavingPolicy(false));
+    setPolicyError("");
+    void setMediaRoutingPolicy(next)
+      .catch((error: unknown) => {
+        setPolicyError(error instanceof Error && error.message ? error.message : t("mediaPicker.routingPolicyError"));
+      })
+      .finally(() => setSavingPolicy(false));
   };
   // With no key anywhere, Automatic asks for the preferred route's key; when another route is cheaper, say so and offer its key instead.
   const cheaper = auto && resolved.state === "needs-key" ? cheapestRoute(model, selection.task) : undefined;
@@ -146,7 +156,7 @@ function RouteChoice({
         <select
           id={policyId}
           value={routingPolicy}
-          disabled={savingPolicy}
+          disabled={envLocked || savingPolicy}
           onChange={(event) => changePolicy(event.target.value as MediaRoutingPolicy)}
         >
           <option value="direct-first">{t("mediaPicker.routingPolicyDirect")}</option>
@@ -154,6 +164,8 @@ function RouteChoice({
           <option value="subscription-first">{t("mediaPicker.routingPolicySubscription")}</option>
         </select>
       </label>
+      {envLocked ? <p className="media-routing-policy-hint">{t("mediaPicker.routingPolicyEnvHint")}</p> : null}
+      {policyError ? <p className="media-field-error" role="alert">{policyError}</p> : null}
       <label className="media-route">
         <input type="radio" name={name} checked={auto} onChange={() => pin(null)} />
         <span className="media-route__main"><span>{t("mediaPicker.routeAuto")}</span>
@@ -281,11 +293,13 @@ export function MediaModelSettings({
   selection,
   adapters,
   routingPolicy = "direct-first",
+  routingPolicySource = "default",
 }: {
   model: MediaModel;
   selection: MediaSelection;
   adapters: readonly MediaAdapter[];
   routingPolicy?: MediaRoutingPolicy;
+  routingPolicySource?: MediaRoutingPolicySource;
 }) {
   const { t } = useI18n();
   const setSelection = useAppStore((s) => s.setMediaSelection);
@@ -317,7 +331,7 @@ export function MediaModelSettings({
         <Choice title={t("mediaPicker.task")} value={selection.task} items={tasks.map((task) => ({ value: task, label: t(`mediaPicker.tasks.${task}`) }))} update={(task) => changeTask(task as ClassicTask)} />
       ) : null}
       <InputStatus route={resolved.route} selection={selection} />
-      <RouteChoice model={model} selection={selection} resolved={resolved} routingPolicy={routingPolicy} update={setSelection} />
+      <RouteChoice model={model} selection={selection} resolved={resolved} routingPolicy={routingPolicy} routingPolicySource={routingPolicySource} update={setSelection} />
       {resolved.state === "needs-key" ? (lane
         ? <MediaKeyEntry key={lane.id} adapter={lane} />
         : <p className="media-inputs media-inputs--problem" role="status">{t("mediaPicker.routeNeedsKey", { route: resolved.route.label })}{" "}

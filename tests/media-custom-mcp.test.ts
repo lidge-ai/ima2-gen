@@ -5,7 +5,7 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import type { Server } from "node:http";
+import { createServer, type Server } from "node:http";
 import {
   listProviders,
   resolveProviderDescriptor,
@@ -15,6 +15,7 @@ import {
 import { McpConnectionManager } from "../lib/mcp/connectionManager.ts";
 import { createCustomMcpMediaAdapter } from "../lib/providers/media/mcp/custom.ts";
 import { MediaKeySnapshot } from "../lib/providers/media/credentials.ts";
+import { parseMediaJobBody, validateAgainstSpec } from "../lib/providers/media/validate.ts";
 import { registerMcpConnectionRoutes } from "../routes/mcpConnections.ts";
 import type { DnsLookupFn } from "../lib/providers/media/custom/ssrf.ts";
 
@@ -89,6 +90,7 @@ test("B7 McpConnectionManager: non-OAuth disconnect skips tombstoning, restore s
     tokenDir,
     getOrigin: () => "http://localhost:4545",
     getCustomProviders: () => customList,
+    dnsLookup: publicDns,
     customTransportFactory: (cfg) => {
       connectedIds.push(cfg.id);
       return {
@@ -270,4 +272,102 @@ test("routes/mcpConnections: custom-providers CRUD masks secrets and disconnects
   assert.equal(del.status, 200);
   const afterList = await (await fetch(`${base}/api/mcp/custom-providers`)).json() as { providers: unknown[] };
   assert.equal(afterList.providers.length, 0);
+
+  // Invalid bearerToken (non-string, oversized, CRLF/null) returns 400 INVALID_MCP_TOKEN
+  for (const badToken of [12345, "a".repeat(4097), "tok\r\nX-Inject: 1", "tok\0bad"]) {
+    const res = await fetch(`${base}/api/mcp/custom-providers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...HTTP_BEARER_CUSTOM, id: "bad-tok-mcp", bearerToken: badToken }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json() as { error: { code: string } }).error.code, "INVALID_MCP_TOKEN");
+  }
+
+  // Defense-in-depth webAccess 403 on custom-providers & storage symmetry when configFile omitted
+  const webApp = express();
+  webApp.use(express.json());
+  registerMcpConnectionRoutes(webApp, {
+    config: { mcp: { enabledProviders: ["runway"], tokenDir: dir, snapshotDir: dir }, storage: { configFile } },
+    webAccess: { spend: {} },
+  } as never);
+  const webServer = await new Promise<Server>((resolve) => {
+    const s = webApp.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const webBase = `http://127.0.0.1:${(webServer.address() as AddressInfo).port}`;
+  t.after(() => new Promise<void>((resolve) => webServer.close(() => resolve())));
+
+  assert.equal((await fetch(`${webBase}/api/mcp/custom-providers`)).status, 403);
+  assert.equal((await fetch(`${webBase}/api/mcp/custom-providers`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 403);
+  assert.equal((await fetch(`${webBase}/api/mcp/custom-providers/x`, { method: "DELETE" })).status, 403);
+
+  const noStorageApp = express();
+  noStorageApp.use(express.json());
+  registerMcpConnectionRoutes(noStorageApp, {
+    config: { mcp: { enabledProviders: ["runway"], tokenDir: dir, snapshotDir: dir } },
+  } as never);
+  const noStorageServer = await new Promise<Server>((resolve) => {
+    const s = noStorageApp.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const noStorageBase = `http://127.0.0.1:${(noStorageServer.address() as AddressInfo).port}`;
+  t.after(() => new Promise<void>((resolve) => noStorageServer.close(() => resolve())));
+  assert.equal((await fetch(`${noStorageBase}/api/mcp/custom-providers`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(HTTP_BEARER_CUSTOM) })).status, 503);
+});
+
+test("custom MCP connect-time SSRF validation, 3xx redirect rejection, and synthesized ModelSpec params", async (t) => {
+  const tokenDir = await mkdtemp(join(tmpdir(), "ima2-custom-mcp-ssrf-"));
+  t.after(() => rm(tokenDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+
+  // 1. Connect-time DNS rebinding / metadata SSRF rejection
+  const rebindDns: DnsLookupFn = async (host) =>
+    host === "rebind.example.com" ? [{ address: "169.254.169.254", family: 4 }] : [{ address: "93.184.216.34", family: 4 }];
+  const rebindCfg: CustomMcpProviderConfig = { ...HTTP_BEARER_CUSTOM, id: "rebind-mcp", endpoint: "https://rebind.example.com/mcp" };
+  const ssrfManager = new McpConnectionManager({
+    enabledProviders: [], tokenDir, getOrigin: () => "http://localhost:4545",
+    getCustomProviders: () => [rebindCfg], dnsLookup: rebindDns,
+  });
+  await assert.rejects(() => ssrfManager.connect("rebind-mcp"), /SSRF_METADATA_BLOCKED/);
+
+  // 2. 3xx redirect from a custom HTTP MCP server is rejected without following
+  let metadataHit = false;
+  const redirServer = createServer((_req, res) => {
+    res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data/" });
+    res.end();
+  });
+  await new Promise<void>((resolve) => redirServer.listen(0, "127.0.0.1", () => resolve()));
+  const redirPort = (redirServer.address() as AddressInfo).port;
+  t.after(() => new Promise<void>((resolve) => redirServer.close(() => resolve())));
+
+  const redirCfg: CustomMcpProviderConfig = {
+    ...HTTP_BEARER_CUSTOM, id: "redir-mcp", endpoint: `http://127.0.0.1:${redirPort}/mcp`, allowPrivateNetwork: true, authMode: "none",
+  };
+  const redirManager = new McpConnectionManager({
+    enabledProviders: [], tokenDir, getOrigin: () => "http://localhost:4545",
+    getCustomProviders: () => [redirCfg],
+    fetch: async (url, init) => {
+      if (String(url).includes("169.254.169.254")) metadataHit = true;
+      return globalThis.fetch(url, init);
+    },
+  });
+  const redirStatus = await redirManager.connect("redir-mcp");
+  assert.equal(redirStatus.state, "error");
+  assert.equal(metadataHit, false);
+
+  // 3. buildModelSpecs populates params so validateAgainstSpec accepts negativePrompt, seed, and 1 reference-image
+  const adapter = createCustomMcpMediaAdapter(STDIO_CUSTOM, { assertTarget: allowPublicHttps });
+  const spec = adapter.listModels()[0]!;
+  assert.equal(spec.params.negativePrompt, true);
+  assert.equal(spec.params.seed, true);
+  assert.equal(spec.params.maxReferenceImages, 1);
+  assert.doesNotThrow(() => validateAgainstSpec(spec, parseMediaJobBody({
+    model: spec.id, task: "text-to-image", prompt: "neon", negativePrompt: "blur", seed: 42,
+    inputs: [{ role: "reference-image", url: "https://example.com/ref.png" }],
+  })));
+  assert.throws(() => validateAgainstSpec(spec, parseMediaJobBody({
+    model: spec.id, task: "text-to-image", prompt: "neon",
+    inputs: [
+      { role: "reference-image", url: "https://example.com/1.png" },
+      { role: "reference-image", url: "https://example.com/2.png" },
+    ],
+  })), /at most 1 reference images/);
 });

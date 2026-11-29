@@ -2,16 +2,27 @@ import { useEffect, useSyncExternalStore } from "react";
 import { jsonFetch } from "./api-core";
 import { namedModels, type MediaAdapter, type MediaModel, type MediaRoutingPolicy } from "./mediaCatalog";
 
+export type MediaRoutingPolicySource = "env" | "config" | "default";
+
 export interface MediaCatalogState {
   status: "idle" | "loading" | "ready" | "error";
   models: MediaModel[];
   adapters: MediaAdapter[];
   routingPolicy: MediaRoutingPolicy;
+  routingPolicySource: MediaRoutingPolicySource;
   error: string;
 }
 
-let state: MediaCatalogState = { status: "idle", models: [], adapters: [], routingPolicy: "direct-first", error: "" };
+let state: MediaCatalogState = {
+  status: "idle",
+  models: [],
+  adapters: [],
+  routingPolicy: "direct-first",
+  routingPolicySource: "default",
+  error: "",
+};
 let pending: Promise<void> | null = null;
+let policyPending: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: MediaCatalogState): void {
@@ -29,6 +40,7 @@ export function loadMediaCatalog(force = false): Promise<void> {
   if (state.status !== "ready") set({ ...state, status: "loading", error: "" });
   pending = jsonFetch<{ models: MediaModel[]; adapters: MediaAdapter[]; routingPolicy?: MediaRoutingPolicy }>("/api/media/catalog")
     .then((body) => set({
+      ...state,
       status: "ready",
       models: namedModels(body.models ?? []),
       adapters: body.adapters ?? [],
@@ -40,14 +52,29 @@ export function loadMediaCatalog(force = false): Promise<void> {
   return pending;
 }
 
+export function fetchMediaRoutingPolicy(): Promise<void> {
+  if (policyPending) return policyPending;
+  policyPending = jsonFetch<{ policy: MediaRoutingPolicy; source: MediaRoutingPolicySource }>("/api/media/routing-policy")
+    .then((info) => {
+      if (info.policy === state.routingPolicy && info.source === state.routingPolicySource) return;
+      set({ ...state, routingPolicy: info.policy, routingPolicySource: info.source });
+    })
+    .catch(() => {
+      // Older servers without /api/media/routing-policy keep the catalog default.
+    })
+    .finally(() => { policyPending = null; });
+  return policyPending;
+}
+
 export async function setMediaRoutingPolicy(
   policy: MediaRoutingPolicy,
-): Promise<{ ok: boolean; policy: MediaRoutingPolicy; source: "env" | "config" | "default" }> {
-  const res = await jsonFetch<{ ok: boolean; policy: MediaRoutingPolicy; source: "env" | "config" | "default" }>("/api/media/routing-policy", {
+): Promise<{ ok: boolean; policy: MediaRoutingPolicy; source: MediaRoutingPolicySource }> {
+  const res = await jsonFetch<{ ok: boolean; policy: MediaRoutingPolicy; source: MediaRoutingPolicySource }>("/api/media/routing-policy", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ policy }),
   });
+  set({ ...state, routingPolicy: res.policy, routingPolicySource: res.source });
   await loadMediaCatalog(true);
   return res;
 }
@@ -59,7 +86,8 @@ export function getMediaCatalog(): MediaCatalogState {
 /** Test hook: forget the loaded catalog. */
 export function resetMediaCatalog(): void {
   pending = null;
-  set({ status: "idle", models: [], adapters: [], routingPolicy: "direct-first", error: "" });
+  policyPending = null;
+  set({ status: "idle", models: [], adapters: [], routingPolicy: "direct-first", routingPolicySource: "default", error: "" });
 }
 
 function subscribe(listener: () => void): () => void {

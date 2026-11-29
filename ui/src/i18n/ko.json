@@ -182,6 +182,8 @@
     "routingPolicyDirect": "직결 우선",
     "routingPolicyCheapest": "최저가 우선",
     "routingPolicySubscription": "구독 우선",
+    "routingPolicyEnvHint": "환경 변수 IMA2_MEDIA_ROUTING_POLICY로 고정되어 있어요.",
+    "routingPolicyError": "라우팅 정책을 저장하지 못했어요.",
     "routeAutoNone": "아직 키가 있는 경로가 없어요",
     "routeKeyNeeded": "키 필요",
     "blockKey": "{provider} API 키를 넣어야 생성할 수 있어요.",

@@ -246,7 +246,7 @@ function validateProviderId(id: string, builtinIds: ReadonlySet<string>): void {
   }
 }
 
-function resolveUpdatedApiKey(rawKey: unknown, existingKey: string | undefined): string | undefined {
+export function resolveUpdatedApiKey(rawKey: unknown, existingKey: string | undefined): string | undefined {
   if (rawKey === undefined) return existingKey;
   if (rawKey === null || rawKey === "") return undefined;
   if (typeof rawKey !== "string") {

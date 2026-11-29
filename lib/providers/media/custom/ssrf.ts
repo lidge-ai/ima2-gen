@@ -232,6 +232,57 @@ export async function validateCustomOutputUrl(rawUrl: string, options: SsrfPolic
   return parsed.toString();
 }
 
+export async function assertNotCloudMetadataUrl(
+  rawUrl: string,
+  options: { dnsLookup?: DnsLookupFn | undefined; skipDns?: boolean | undefined } = {},
+): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new CustomByokValidationError("INVALID_URL", "URL is malformed");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new CustomByokValidationError("INVALID_URL", `Unsupported protocol: ${parsed.protocol}`);
+  }
+  const host = normalizeHost(parsed.hostname);
+  if (!host || host.includes("%")) {
+    throw new CustomByokValidationError("INVALID_URL", "URL hostname is invalid");
+  }
+  if (CLOUD_METADATA_HOSTS.has(host)) {
+    throw new CustomByokValidationError("SSRF_METADATA_BLOCKED", "Cloud metadata hosts are unconditionally blocked");
+  }
+  const literalFamily = isIP(host);
+  if (literalFamily === 4 || literalFamily === 6) {
+    if (isCloudMetadataIp(host, literalFamily)) {
+      throw new CustomByokValidationError("SSRF_METADATA_BLOCKED", "Cloud metadata endpoints are unconditionally blocked");
+    }
+    return parsed;
+  }
+  if (options.skipDns) return parsed;
+  const addresses = await resolveHostAddresses(host, options.dnsLookup);
+  for (const entry of addresses) {
+    if ((entry.family !== 4 && entry.family !== 6) || entry.address.includes("%") || isIP(entry.address) !== entry.family) {
+      throw new CustomByokValidationError("SSRF_BLOCKED", "Resolved address is invalid");
+    }
+    if (isCloudMetadataIp(entry.address, entry.family)) {
+      throw new CustomByokValidationError("SSRF_METADATA_BLOCKED", "Cloud metadata endpoints are unconditionally blocked");
+    }
+  }
+  return parsed;
+}
+
+export function createNoRedirectFetch(baseFetch: typeof fetch = globalThis.fetch): typeof fetch {
+  return (async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
+    const res = await baseFetch(input, { ...init, redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new CustomByokValidationError("REDIRECT_BLOCKED", "HTTP redirects are blocked for custom providers", 502);
+    }
+    return res;
+  }) as typeof fetch;
+}
+
 export function validateCustomHeaders(raw: unknown): Record<string, string> {
   if (raw === undefined || raw === null) return {};
   if (typeof raw !== "object" || Array.isArray(raw)) {

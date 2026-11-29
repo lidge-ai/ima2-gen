@@ -68,6 +68,11 @@ function buildModelSpecs(cfg: CustomMcpProviderConfig): MediaModelSpec[] {
       ? [...m.tasks]
       : m.kind === "image" ? ["text-to-image"] : m.kind === "audio" ? ["text-to-audio"] : ["text-to-video"];
     const vendor = m.id.split("/")[0] || cfg.id;
+    const params: MediaModelSpec["params"] = {
+      negativePrompt: true,
+      seed: true,
+      ...(m.kind === "image" || m.kind === "video" ? { maxReferenceImages: 1 } : {}),
+    };
     return {
       id: m.id,
       upstreamId: m.upstreamId || m.id,
@@ -75,7 +80,7 @@ function buildModelSpecs(cfg: CustomMcpProviderConfig): MediaModelSpec[] {
       label: m.label || m.upstreamId || m.id,
       kind: m.kind,
       tasks,
-      params: {},
+      params,
       pricing: m.priceUsd !== undefined
         ? [{ unit: m.priceUnit ?? defaultPriceUnitFor(m.kind), usd: m.priceUsd, source: docsUrl, checkedAt: "2026-11-29" }]
         : [],
@@ -212,11 +217,13 @@ async function buildValidatedOutputs(
   urls: readonly string[],
   kind: MediaKind,
   assertTarget: AssertPublicTarget,
+  allowPrivateNetwork?: boolean,
 ): Promise<MediaOutput[]> {
   const outputs: MediaOutput[] = [];
+  const downloadPolicy = { enforceSsrf: true, ...(allowPrivateNetwork ? { allowPrivateNetwork: true } : {}) };
   for (const rawUrl of urls) {
     const safeUrl = await validateOutputUrl(rawUrl, assertTarget);
-    outputs.push({ kind, url: safeUrl, mimeType: guessOutputMime(safeUrl, kind) });
+    outputs.push({ kind, url: safeUrl, mimeType: guessOutputMime(safeUrl, kind), downloadPolicy });
   }
   return outputs;
 }
@@ -269,7 +276,7 @@ export function createCustomMcpMediaAdapter(
 
       const urls = extractUrlsFromPayload(payload, cfg.tools.outputField);
       if (urls.length > 0) {
-        const outputs = await buildValidatedOutputs(urls, spec.kind, assertTarget);
+        const outputs = await buildValidatedOutputs(urls, spec.kind, assertTarget, cfg.allowPrivateNetwork);
         return parkSyncResult(prefix, { status: "succeeded", outputs });
       }
       throw new McpAdapterError("BAD_RESPONSE", `MCP tool ${toolName} returned neither a job id nor output URL`, {
@@ -311,7 +318,7 @@ export function createCustomMcpMediaAdapter(
             error: { code: prefix + "_NO_OUTPUT", message: "Custom MCP job succeeded without output URL", retryable: false, category: "upstream" },
           };
         }
-        const outputs = await buildValidatedOutputs(urls, kind, assertTarget);
+        const outputs = await buildValidatedOutputs(urls, kind, assertTarget, cfg.allowPrivateNetwork);
         return { status: "succeeded", outputs };
       }
       return { status: "running", pollAfterMs: 3_000 };

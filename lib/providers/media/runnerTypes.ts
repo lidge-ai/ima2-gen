@@ -2,6 +2,7 @@ import type {
   MediaKind, MediaMcpConnectionManager, MediaModelSpec, MediaPrice, MediaProviderAdapter, MediaSessionRuntime, MediaSubmitRequest,
 } from "./contract.js";
 import type { ResolvedMediaCredential } from "./credentials.js";
+import type { DnsLookupFn } from "./custom/ssrf.js";
 import type { InputLengthProbe } from "./inputLength.js";
 import type { MediaRegistry } from "./registry.js";
 
@@ -18,6 +19,8 @@ export interface MediaRunnerDeps {
   sessionRuntime?: MediaSessionRuntime;
   /** Transport handed to adapters and used for downloads. Tests inject a fake. */
   fetch?: typeof fetch;
+  /** Optional DNS lookup override for download SSRF checks (used by tests). */
+  dnsLookup?: DnsLookupFn;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   maxWaitMs?: number;
   maxInputBytes?: number;

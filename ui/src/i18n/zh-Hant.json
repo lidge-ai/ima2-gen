@@ -182,6 +182,8 @@
     "routingPolicyDirect": "直連優先",
     "routingPolicyCheapest": "最低價優先",
     "routingPolicySubscription": "訂閱優先",
+    "routingPolicyEnvHint": "已由環境變數 IMA2_MEDIA_ROUTING_POLICY 覆蓋。",
+    "routingPolicyError": "更新路由策略失敗。",
     "routeAutoNone": "還沒有帶金鑰的線路",
     "routeKeyNeeded": "需要金鑰",
     "blockKey": "需要先填寫 {provider} 的 API 金鑰才能生成。",

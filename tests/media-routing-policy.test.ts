@@ -443,3 +443,28 @@ test("estimateMediaJob unkeyed fallback, buildMediaCatalog, and createWorkflowGa
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test("PUT /api/media/routing-policy enforces 403 defense-in-depth on webAccess", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ima2-policy-web-"));
+  const configFile = join(dir, "config.json");
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+
+  const app = express();
+  app.use(express.json());
+  registerMediaRoutes(app, {
+    rootDir: dir,
+    config: { ...config, storage: { ...config.storage, configFile, configDir: dir, generatedDir: join(dir, "generated") } },
+    webAccess: { spend: {} },
+  } as never);
+  const server = await new Promise<import("node:http").Server>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  const res = await fetch(`${base}/api/media/routing-policy`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ policy: "cheapest" }),
+  });
+  assert.equal(res.status, 403);
+  assert.equal((await res.json() as { code: string }).code, "WEB_ROUTE_DISABLED");
+});

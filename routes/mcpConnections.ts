@@ -83,6 +83,14 @@ function sendConnectionStatus(res: Response, status: ReturnType<McpConnectionMan
   return res.status(httpForState(status.state)).json({ ok: status.state === "connected", status });
 }
 
+function denyWebAccess(res: Response): void {
+  res.status(403).json({
+    ok: false,
+    code: "WEB_ROUTE_DISABLED",
+    error: "MCP provider connections are not available on the shared web instance.",
+  });
+}
+
 function sendCustomMcpError(res: Response, error: unknown): void {
   if (error instanceof CustomByokValidationError) {
     typedError(res, error.status, error.code, error.message);
@@ -117,6 +125,7 @@ export function registerMcpConnectionRoutes(
     getOrigin: () => `http://localhost:${ctx.serverActualPort ?? ctx.serverConfiguredPort}`,
     getCustomProviders: loadCustom,
     ...(options.env ? { env: options.env } : {}),
+    ...(options.dnsLookup ? { dnsLookup: options.dnsLookup } : {}),
   }));
 
   app.get("/api/mcp/providers", (_req: Request, res: Response) => {
@@ -189,6 +198,7 @@ export function registerMcpConnectionRoutes(
   });
 
   app.post("/api/mcp/providers/:id/connect", async (req: Request, res: Response) => {
+    if (ctx.webAccess) { denyWebAccess(res); return; }
     try {
       const id = String(req.params.id);
       const customProviders = loadCustom();
@@ -219,6 +229,7 @@ export function registerMcpConnectionRoutes(
   });
 
   app.post("/api/mcp/providers/:id/refresh", async (req: Request, res: Response) => {
+    if (ctx.webAccess) { denyWebAccess(res); return; }
     try {
       const id = String(req.params.id);
       const customProviders = loadCustom();
@@ -232,6 +243,7 @@ export function registerMcpConnectionRoutes(
   });
 
   app.delete("/api/mcp/providers/:id/connection", async (req: Request, res: Response) => {
+    if (ctx.webAccess) { denyWebAccess(res); return; }
     try {
       const id = String(req.params.id);
       const status = await manager.disconnect(id);
@@ -244,16 +256,21 @@ export function registerMcpConnectionRoutes(
 
   // --- Custom external MCP provider CRUD ---
   app.get("/api/mcp/custom-providers", (_req: Request, res: Response) => {
+    if (ctx.webAccess) { denyWebAccess(res); return; }
     const list = loadCustom();
     res.json({ ok: true, providers: list.map((item) => sanitizeCustomMcpProvider(item, env)) });
   });
 
   app.post("/api/mcp/custom-providers", async (req: Request, res: Response) => {
-    const configFile = customConfigFile ?? ctx.config.storage.configFile;
+    if (ctx.webAccess) { denyWebAccess(res); return; }
+    if (!customConfigFile) {
+      typedError(res, 503, "MCP_CUSTOM_STORAGE_UNAVAILABLE", "Custom MCP provider storage is not configured");
+      return;
+    }
     try {
       const validated = await validateCustomMcpProviderInput(req.body, { dnsLookup: options.dnsLookup });
       let nextList: CustomMcpProviderConfig[] = [];
-      await updateConfigFileAtomic(configFile, (existing) => {
+      await updateConfigFileAtomic(customConfigFile, (existing) => {
         const list = readCustomMcpProvidersFromConfig(existing);
         if (list.some((item) => item.id === validated.id)) {
           throw new CustomByokValidationError("MCP_CUSTOM_EXISTS", `Custom MCP provider "${validated.id}" already exists`, 409);
@@ -269,10 +286,14 @@ export function registerMcpConnectionRoutes(
   });
 
   app.put("/api/mcp/custom-providers/:id", async (req: Request<{ id: string }>, res: Response) => {
-    const configFile = customConfigFile ?? ctx.config.storage.configFile;
+    if (ctx.webAccess) { denyWebAccess(res); return; }
+    if (!customConfigFile) {
+      typedError(res, 503, "MCP_CUSTOM_STORAGE_UNAVAILABLE", "Custom MCP provider storage is not configured");
+      return;
+    }
     const id = String(req.params.id);
     try {
-      const current = readCustomMcpSync(configFile);
+      const current = readCustomMcpSync(customConfigFile);
       const existingProvider = current.find((item) => item.id === id);
       if (!existingProvider) {
         typedError(res, 404, "MCP_CUSTOM_NOT_FOUND", `Custom MCP provider "${id}" not found`);
@@ -285,7 +306,7 @@ export function registerMcpConnectionRoutes(
       });
       await manager.disconnect(id).catch(() => undefined);
       let nextList: CustomMcpProviderConfig[] = [];
-      await updateConfigFileAtomic(configFile, (existing) => {
+      await updateConfigFileAtomic(customConfigFile, (existing) => {
         const list = readCustomMcpProvidersFromConfig(existing);
         const idx = list.findIndex((item) => item.id === id);
         if (idx === -1) {
@@ -303,12 +324,16 @@ export function registerMcpConnectionRoutes(
   });
 
   app.delete("/api/mcp/custom-providers/:id", async (req: Request<{ id: string }>, res: Response) => {
-    const configFile = customConfigFile ?? ctx.config.storage.configFile;
+    if (ctx.webAccess) { denyWebAccess(res); return; }
+    if (!customConfigFile) {
+      typedError(res, 503, "MCP_CUSTOM_STORAGE_UNAVAILABLE", "Custom MCP provider storage is not configured");
+      return;
+    }
     const id = String(req.params.id);
     try {
       await manager.disconnect(id).catch(() => undefined);
       let nextList: CustomMcpProviderConfig[] = [];
-      await updateConfigFileAtomic(configFile, (existing) => {
+      await updateConfigFileAtomic(customConfigFile, (existing) => {
         const list = readCustomMcpProvidersFromConfig(existing);
         nextList = list.filter((item) => item.id !== id);
         if (nextList.length === list.length) {

@@ -182,6 +182,8 @@
     "routingPolicyDirect": "Direct first",
     "routingPolicyCheapest": "Cheapest",
     "routingPolicySubscription": "Subscription first",
+    "routingPolicyEnvHint": "Overridden by IMA2_MEDIA_ROUTING_POLICY in the environment.",
+    "routingPolicyError": "Failed to update routing policy.",
     "routeAutoNone": "No route has a key yet",
     "routeKeyNeeded": "Needs key",
     "blockKey": "Add a {provider} API key to generate.",

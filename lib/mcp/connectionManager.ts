@@ -7,6 +7,7 @@ import { createServerOAuthProvider, type ServerOAuthProvider } from "./oauthProv
 import { tombstoneTokenRecord } from "./tokenStore.js";
 import {
   addCandidate,
+  createCustomMcpNoRedirectFetch,
   createDirectCustomTransport,
   inspectRestore,
   isOAuthDescriptor,
@@ -16,6 +17,7 @@ import {
   removeCandidate,
   runBounded,
   sameConnection,
+  validateCustomMcpConnectTarget,
 } from "./connectionRuntime.js";
 import type {
   McpConnectionIdentity,
@@ -133,6 +135,9 @@ export class McpConnectionManager {
   async connect(provider: string): Promise<McpConnectionStatus> {
     if (this.shuttingDown) throw new Error("MCP_SHUTTING_DOWN");
     const descriptor = resolveProviderDescriptor(provider, this.options.enabledProviders, this.customProviders());
+    if (descriptor.custom && descriptor.transport === "http") {
+      await validateCustomMcpConnectTarget(descriptor, this.options.dnsLookup);
+    }
     this.reconnectBudget.delete(provider); // explicit user path: fresh budget (010-B)
     const restore = this.restoreControllers.get(provider);
     if (restore) {
@@ -186,15 +191,21 @@ export class McpConnectionManager {
         oauthState,
         isCurrent: () => this.isCurrent(provider, generation),
       });
-      const transport = descriptor.custom && descriptor.customConfig && this.options.customTransportFactory
-        ? this.options.customTransportFactory(descriptor.customConfig, authProvider)
+      const transport = descriptor.custom && descriptor.customConfig
+        ? (this.options.customTransportFactory
+          ? this.options.customTransportFactory(descriptor.customConfig, authProvider)
+          : new StreamableHTTPClientTransport(new URL(descriptor.endpoint), {
+            authProvider,
+            fetch: createCustomMcpNoRedirectFetch(this.options.fetch),
+            requestInit: { redirect: "manual" },
+          }))
         : this.makeTransport(descriptor.endpoint, authProvider);
       return { transport, authProvider, oauthState };
     }
     const cfg = descriptor.customConfig!;
     const transport = this.options.customTransportFactory
       ? this.options.customTransportFactory(cfg)
-      : createDirectCustomTransport(cfg, this.options.env);
+      : createDirectCustomTransport(cfg, this.options.env, this.options.fetch);
     return { transport };
   }
   private async performConnect(
@@ -207,6 +218,16 @@ export class McpConnectionManager {
     session.state = "connecting";
     session.authorizationUrl = undefined;
     session.detail = undefined;
+    if (descriptor.custom && descriptor.transport === "http") {
+      try {
+        await validateCustomMcpConnectTarget(descriptor, this.options.dnsLookup);
+      } catch {
+        if (!this.isCurrent(provider, generation)) return this.status(provider);
+        session.state = "error";
+        session.detail = "MCP_CONNECT_FAILED";
+        return this.status(provider);
+      }
+    }
     const { transport, authProvider, oauthState } = this.buildConnectTransport(provider, descriptor, generation);
     const client = this.makeClient();
     const identity = { generation, epoch: ++this.epoch };

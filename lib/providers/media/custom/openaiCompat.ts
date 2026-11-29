@@ -23,7 +23,7 @@ import {
   toBase64,
 } from "../direct/l3-http.js";
 import { findCustomByokPreset } from "./presets.js";
-import { validateCustomBaseUrl, validateCustomOutputUrl, type DnsLookupFn } from "./ssrf.js";
+import { createNoRedirectFetch, validateCustomBaseUrl, validateCustomOutputUrl, type DnsLookupFn } from "./ssrf.js";
 import { parseEnvVarRef, resolvePolymorphicSecret } from "./store.js";
 import {
   CustomByokValidationError,
@@ -193,6 +193,10 @@ export async function testCustomByokProvider(
   }
 }
 
+function downloadPolicyFor(cfg: CustomByokProviderConfig): NonNullable<MediaOutput["downloadPolicy"]> {
+  return { enforceSsrf: true, ...(cfg.allowPrivateNetwork ? { allowPrivateNetwork: true } : {}) };
+}
+
 async function parseImageDataItem(item: unknown, cfg: CustomByokProviderConfig, dnsLookup?: DnsLookupFn): Promise<MediaOutput | null> {
   if (!item || typeof item !== "object") return null;
   const obj = item as Record<string, unknown>;
@@ -201,7 +205,7 @@ async function parseImageDataItem(item: unknown, cfg: CustomByokProviderConfig, 
   }
   if (typeof obj.url === "string" && obj.url.trim()) {
     const safeUrl = await validateCustomOutputUrl(obj.url.trim(), { allowPrivateNetwork: cfg.allowPrivateNetwork, dnsLookup });
-    return { kind: "image", url: safeUrl, mimeType: guessMimeFromUrl(safeUrl, "image") };
+    return { kind: "image", url: safeUrl, mimeType: guessMimeFromUrl(safeUrl, "image"), downloadPolicy: downloadPolicyFor(cfg) };
   }
   return null;
 }
@@ -212,7 +216,7 @@ async function parseDataOrRemoteImage(rawUrl: string, cfg: CustomByokProviderCon
     return { kind: "image", bytes: fromBase64(dataMatch[2]!.replace(/\s+/g, "")), mimeType: dataMatch[1]!.toLowerCase() };
   }
   const safeUrl = await validateCustomOutputUrl(rawUrl.trim(), { allowPrivateNetwork: cfg.allowPrivateNetwork, dnsLookup });
-  return { kind: "image", url: safeUrl, mimeType: guessMimeFromUrl(safeUrl, "image") };
+  return { kind: "image", url: safeUrl, mimeType: guessMimeFromUrl(safeUrl, "image"), downloadPolicy: downloadPolicyFor(cfg) };
 }
 
 function collectChatImageRefs(payload: unknown): string[] {
@@ -365,7 +369,7 @@ async function pollVideo(
   const url = extractVideoOutputUrl(data);
   if (!url) throw protocolError(`${cfg.label} video job completed without an output URL`);
   const safeUrl = await validateCustomOutputUrl(url, { allowPrivateNetwork: cfg.allowPrivateNetwork, dnsLookup });
-  return { status: "succeeded", outputs: [{ kind: "video", url: safeUrl, mimeType: guessMimeFromUrl(safeUrl, "video") }] };
+  return { status: "succeeded", outputs: [{ kind: "video", url: safeUrl, mimeType: guessMimeFromUrl(safeUrl, "video"), downloadPolicy: downloadPolicyFor(cfg) }] };
 }
 
 export function createOpenAICompatibleAdapter(cfg: CustomByokProviderConfig, options: CustomAdapterOptions = {}): MediaProviderAdapter {
@@ -398,7 +402,7 @@ export function createOpenAICompatibleAdapter(cfg: CustomByokProviderConfig, opt
       const base = await validateCustomBaseUrl(ctx.baseUrl ?? cfg.baseUrl, { allowPrivateNetwork: cfg.allowPrivateNetwork, dnsLookup: options.dnsLookup });
       const { apiKey } = resolveRuntimeSecrets(cfg, ctx.apiKey, options.env);
       const headers = buildHeaders(cfg, apiKey);
-      const runCtx: MediaAdapterContext = { ...ctx, apiKey };
+      const runCtx: MediaAdapterContext = { ...ctx, apiKey, fetch: createNoRedirectFetch(ctx.fetch) };
       if (cfg.wireMode === "openai-images") return submitImages(runCtx, cfg, spec, request, base, headers, prefix, options.dnsLookup);
       if (cfg.wireMode === "openai-chat-image") return submitChatImage(runCtx, cfg, spec, request, base, headers, prefix, options.dnsLookup);
       if (cfg.wireMode === "openai-audio") return submitAudio(runCtx, cfg, spec, request, base, headers, prefix);
@@ -409,11 +413,18 @@ export function createOpenAICompatibleAdapter(cfg: CustomByokProviderConfig, opt
       const base = await validateCustomBaseUrl(ctx.baseUrl ?? cfg.baseUrl, { allowPrivateNetwork: cfg.allowPrivateNetwork, dnsLookup: options.dnsLookup });
       const { apiKey, secrets } = resolveRuntimeSecrets(cfg, ctx.apiKey, options.env);
       const headers = buildHeaders(cfg, apiKey);
-      return pollVideo({ ...ctx, apiKey }, cfg, job, base, headers, prefix, secrets, options.dnsLookup);
+      const runCtx: MediaAdapterContext = { ...ctx, apiKey, fetch: createNoRedirectFetch(ctx.fetch) };
+      return pollVideo(runCtx, cfg, job, base, headers, prefix, secrets, options.dnsLookup);
     },
     normalizeError(error) {
       if (error instanceof CustomByokValidationError) {
-        return { code: prefix + "_" + error.code, message: scrubKeyShapes(redact(error.message, staticSecrets)), status: error.status, retryable: false, category: "invalid-request" };
+        return {
+          code: prefix + "_" + error.code,
+          message: scrubKeyShapes(redact(error.message, staticSecrets)),
+          status: error.status,
+          retryable: false,
+          category: error.status >= 500 ? "upstream" : "invalid-request",
+        };
       }
       return normalizeMediaError(prefix, error, staticSecrets);
     },

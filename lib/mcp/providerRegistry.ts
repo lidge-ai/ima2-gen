@@ -92,6 +92,7 @@ const REGISTRY: Record<string, Omit<McpProviderDescriptor, "id" | "enabled">> = 
 export const BUILTIN_MCP_PROVIDER_IDS: ReadonlySet<string> = new Set(Object.keys(REGISTRY));
 export const CUSTOM_MCP_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const AUTH_MODES: ReadonlySet<CustomMcpHttpAuthMode> = new Set(["oauth", "bearer", "none"]);
+const MAX_BEARER_TOKEN_CHARS = 4096;
 const STATUS_KEYS = ["queued", "running", "succeeded", "failed", "canceled"] as const;
 const ARG_KEYS = ["model", "prompt", "negativePrompt", "aspectRatio", "resolution", "durationSec", "seed", "count", "inputUrl", "jobId"] as const;
 
@@ -272,6 +273,20 @@ function parseCustomMcpModels(raw: unknown): CustomMcpModelConfig[] {
   });
 }
 
+function validateBearerToken(raw: unknown, existing: string | undefined): string | undefined {
+  if (raw === undefined) return existing;
+  if (raw === null || raw === "") return undefined;
+  if (typeof raw !== "string") {
+    throw new CustomByokValidationError("INVALID_MCP_TOKEN", "bearerToken must be a string");
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > MAX_BEARER_TOKEN_CHARS || /[\r\n\0]/.test(trimmed)) {
+    throw new CustomByokValidationError("INVALID_MCP_TOKEN", "bearerToken is invalid or too large");
+  }
+  return trimmed;
+}
+
 export async function validateCustomMcpProviderInput(
   raw: unknown,
   options: { existingId?: string | undefined; existingProvider?: CustomMcpProviderConfig | undefined; dnsLookup?: DnsLookupFn | undefined } = {},
@@ -293,9 +308,7 @@ export async function validateCustomMcpProviderInput(
     const endpoint = await validateCustomBaseUrl(String(obj.endpoint ?? ""), { allowPrivateNetwork, dnsLookup: options.dnsLookup });
     const authMode = (obj.authMode ?? "none") as CustomMcpHttpAuthMode;
     if (!AUTH_MODES.has(authMode)) throw new CustomByokValidationError("INVALID_MCP_AUTH", "authMode must be oauth, bearer, or none");
-    const bearerToken = obj.bearerToken === undefined
-      ? options.existingProvider?.bearerToken
-      : (obj.bearerToken === null || obj.bearerToken === "" ? undefined : String(obj.bearerToken).trim());
+    const bearerToken = validateBearerToken(obj.bearerToken, options.existingProvider?.bearerToken);
     return { id, label, transport: "http", endpoint, authMode, ...(bearerToken ? { bearerToken } : {}), ...(allowPrivateNetwork ? { allowPrivateNetwork: true } : {}), tools, models };
   }
   const command = typeof obj.command === "string" ? obj.command.trim() : "";
@@ -338,7 +351,7 @@ function parseStoredCustomMcp(raw: unknown): CustomMcpProviderConfig | null {
       const endpoint = typeof obj.endpoint === "string" ? obj.endpoint.trim() : "";
       if (!endpoint) return null;
       const authMode = AUTH_MODES.has(obj.authMode as CustomMcpHttpAuthMode) ? (obj.authMode as CustomMcpHttpAuthMode) : "none";
-      const bearerToken = typeof obj.bearerToken === "string" && obj.bearerToken.trim() ? obj.bearerToken.trim() : undefined;
+      const bearerToken = obj.bearerToken !== undefined ? validateBearerToken(obj.bearerToken, undefined) : undefined;
       return { id, label, transport: "http", endpoint, authMode, ...(bearerToken ? { bearerToken } : {}), ...(obj.allowPrivateNetwork === true ? { allowPrivateNetwork: true } : {}), tools, models };
     }
     const command = typeof obj.command === "string" ? obj.command.trim() : "";

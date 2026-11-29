@@ -2,11 +2,14 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { legacyEndpointForProvider, type ServerOAuthProvider } from "./oauthProvider.js";
 import type { CustomMcpProviderConfig, McpProviderDescriptor } from "./providerRegistry.js";
 import { inspectTokenRecord, type McpTokenInspection } from "./tokenStore.js";
 import type { McpConnectionStatus } from "./types.js";
+import { validateCustomBaseUrl, type DnsLookupFn } from "../providers/media/custom/ssrf.js";
 import { resolvePolymorphicSecret } from "../providers/media/custom/store.js";
+import { CustomByokValidationError } from "../providers/media/custom/types.js";
 
 export type McpTransport = StreamableHTTPClientTransport | StdioClientTransport;
 
@@ -36,6 +39,8 @@ export interface McpConnectionManagerOptions {
   getOrigin: () => string;
   getCustomProviders?: () => readonly CustomMcpProviderConfig[];
   env?: Readonly<Record<string, string | undefined>>;
+  dnsLookup?: DnsLookupFn | undefined;
+  fetch?: FetchLike | undefined;
   now?: () => number;
   pendingAuthTtlMs?: number | undefined;
   restoreTimeoutMs?: number | undefined;
@@ -53,9 +58,40 @@ export function isOAuthDescriptor(descriptor: McpProviderDescriptor): boolean {
   return descriptor.transport === "http" && descriptor.authMode === "oauth";
 }
 
+export function createCustomMcpNoRedirectFetch(baseFetch?: FetchLike): FetchLike {
+  const impl: FetchLike = baseFetch ?? ((url, init) => globalThis.fetch(url, init));
+  return async (url, init) => {
+    const res = await impl(url, { ...init, redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error("MCP_REDIRECT_BLOCKED");
+    }
+    return res;
+  };
+}
+
+export async function validateCustomMcpConnectTarget(
+  descriptor: McpProviderDescriptor,
+  dnsLookup?: DnsLookupFn,
+): Promise<void> {
+  if (!descriptor.custom || descriptor.transport !== "http" || !descriptor.customConfig) return;
+  try {
+    await validateCustomBaseUrl(descriptor.customConfig.endpoint ?? "", {
+      allowPrivateNetwork: descriptor.customConfig.allowPrivateNetwork,
+      dnsLookup,
+    });
+  } catch (error) {
+    if (error instanceof CustomByokValidationError) {
+      throw new Error(`${error.code}:${error.message}`, { cause: error });
+    }
+    throw error;
+  }
+}
+
 export function createDirectCustomTransport(
   cfg: CustomMcpProviderConfig,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  baseFetch?: FetchLike,
 ): McpTransport {
   if (cfg.transport === "stdio") {
     const childEnv: Record<string, string> = { ...getDefaultEnvironment() };
@@ -76,7 +112,10 @@ export function createDirectCustomTransport(
   }
   return new StreamableHTTPClientTransport(
     new URL(cfg.endpoint!),
-    Object.keys(headers).length > 0 ? { requestInit: { headers } } : {},
+    {
+      fetch: createCustomMcpNoRedirectFetch(baseFetch),
+      requestInit: { ...(Object.keys(headers).length > 0 ? { headers } : {}), redirect: "manual" },
+    },
   );
 }
 

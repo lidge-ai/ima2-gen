@@ -268,6 +268,11 @@ export interface MediaOutput {
   expiresAt?: string;
   /** Headers the download needs (some vendors require the API key on the asset URL). */
   downloadHeaders?: Readonly<Record<string, string>>;
+  /** Optional download SSRF policy enforced on initial URL and every redirect hop. */
+  downloadPolicy?: {
+    allowPrivateNetwork?: boolean;
+    enforceSsrf?: boolean;
+  };
 }
 
 export interface MediaProviderError {

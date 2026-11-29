@@ -100,6 +100,14 @@ export function registerMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext, o
   });
 
   app.put("/api/media/routing-policy", async (req: Request, res: Response) => {
+    if (ctx.webAccess) {
+      res.status(403).json({
+        ok: false,
+        code: "WEB_ROUTE_DISABLED",
+        error: "Routing policy changes are not available on the shared web instance.",
+      });
+      return;
+    }
     try {
       const requested = parseMediaRoutingPolicy(req.body?.policy);
       if (!requested) {

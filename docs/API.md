@@ -853,10 +853,10 @@ Bring-your-own-key generation across direct model makers and aggregators. Every 
 | `/api/media/catalog` | GET | `?kind=image\|video\|audio&policy=direct-first\|cheapest\|subscription-first`. `{ routingPolicy, models: [{ id, label, vendor, logo, kind, tasks, routes: [{ adapter, route, label, logo, upstreamId, tasks, params, resolutionOptions, pricing, docsUrl, hasKey }], defaultRoute }], adapters: [{ id, label, route, logo, keyVocabulary, consoleUrl, keyPrefix, hasKey, keySource, maskedKey, extraFields, modelCount }] }`. `resolutionOptions` is `[{ value, label }]` for the route's `params.resolutions`: `value` is the provider's own spelling and `label` the same size written one way everywhere (`1K`, `480p`, `1080p-sr`), each size once. `POST /api/media` accepts either spelling and sends the provider its own. Image tasks (`image-to-image`, `image-upscale`, `image-vectorize`, `image-segment`) are declared the same way, with `count` and `quality` among the field names: `params.inputs` says how many images a route takes as `source-image` and as `reference-image`, and lists a `mask` entry when it takes one. A mask means different things to different providers, so a request says which rule its mask follows with `maskConvention`: `"vendor"` (default) is the provider's own rule and the bytes are passed through untouched (OpenAI repaints where the mask is fully transparent; Ideogram 3 repaints where it is black); `"repaint-white"` is a PNG the same size as the image with white = repaint and black = keep (a pixel at least half white is repainted, a transparent pixel is kept), which the adapter converts to the provider's rule. Only a route whose mask entry lists `conventions: ["vendor", "repaint-white"]` takes it (OpenAI and Ideogram 3 direct); any other route refuses `repaint-white` before calling the provider, as it does a mask that is not a PNG or not the size of the image. For an edit, extend or upscale task a route may carry `params.taskFields[task]`: `{ accepts, requires?, durationsSec?, resolutions?, aspectRatios? }`, where `accepts` names the common request fields (`prompt`, `negativePrompt`, `durationSec`, `resolution`, `aspectRatio`, `audio`, `seed`) that task takes on that route and the lists replace the route's own for that task; its source video is in `params.inputs`. A field outside `accepts` is refused by the adapter. Without an entry, the route declares nothing for the task. Prices carry their official `source` and `checkedAt`; a model without a public price has `pricing: []`. `defaultRoute` is resolved using `routingPolicy` (`direct-first`, `cheapest`, or `subscription-first`), or `null` when no route is ready. Never contains key values. |
 | `/api/media/routing-policy` | GET | `{ policy: "direct-first" \| "cheapest" \| "subscription-first", source: "env" \| "config" \| "default", choices }` — returns the active meta-aggregator default route selection policy and its source. |
 | `/api/media/routing-policy` | PUT | `{ policy: "direct-first" \| "cheapest" \| "subscription-first" }` → `{ ok: true, policy, source }` — persists the default routing policy to `config.json`. |
-| `/api/media/providers` | GET | `{ presets, providers }` — lists built-in OpenCodex-style custom provider presets and configured custom BYOK providers (keys masked; never returns raw credentials). |
-| `/api/media/providers` | POST | Register a custom OpenAI-compatible BYOK provider (`id`, `preset?`, `label?`, `baseUrl?`, `wire?`, `route?`, `apiKey?`, `authHeader?`, `keyOptional?`, `allowPrivateNetwork?`, `headers?`, `models?`). |
-| `/api/media/providers/:id` | PUT | Update an existing custom BYOK provider configuration. |
-| `/api/media/providers/:id` | DELETE | Remove a configured custom BYOK provider and unregister its dynamic adapter. |
+| `/api/media/providers` | GET | `{ ok: true, presets: [{ id, label, baseUrl, wireMode, route, authHeader?, allowPrivateNetwork?, keyOptional?, defaultEnvVar?, docsUrl? }], providers: [{ id, label, preset?, wireMode, route, baseUrl, apiKey?, apiKeySource, apiKeyEnvVar?, hasApiKey, authHeader?, keyOptional?, allowPrivateNetwork?, headers?, models }] }` — lists built-in custom provider presets and configured custom BYOK providers (keys and headers masked; never returns raw credentials). |
+| `/api/media/providers` | POST | Register a custom OpenAI-compatible BYOK provider (`id`, `preset?`, `label?`, `baseUrl?`, `wireMode?`, `route?`, `apiKey?`, `authHeader?`, `keyOptional?`, `allowPrivateNetwork?`, `headers?`, `models`) → `201 { ok: true, provider }`. |
+| `/api/media/providers/:id` | PUT | Update an existing custom BYOK provider configuration → `{ ok: true, provider }`. |
+| `/api/media/providers/:id` | DELETE | Remove a configured custom BYOK provider and unregister its dynamic adapter → `{ ok: true, id }`. |
 | `/api/media/providers/:id/test` | POST | Free connectivity and model-discovery probe against the provider's `/v1/models` endpoint → `{ ok, status?, latencyMs, models, reason? }`. |
 | `/api/media/vendors` | GET | `{ vendors: [{ id, name, urls: { primary?, dark?, light?, mark? }, source }] }` from `studios/kit/assets/vendors/manifest.json`. Files are served at `/media-assets/vendors/<file>`. |
 | `/api/media/inputs` | POST | Raw bytes with the media `Content-Type` (image, video or audio; up to 512 MB). `201 { ref: "input:<id>.<ext>", mimeType, bytes }`. Unsupported types: 415 `MEDIA_INPUT_TYPE`. |
@@ -1351,15 +1351,15 @@ List user-configured custom external MCP providers (`http` or `stdio` transport;
 
 ### `POST /api/mcp/custom-providers`
 
-Register a custom external MCP provider (`id`, `transport: "http" | "stdio"`, `label?`, `endpoint?`, `auth?: "oauth" | "bearer" | "none"`, `token?`, `command?`, `args?`, `env?`, `allowPrivateNetwork?`, `tools?`, `fields?`, `models?`).
+Register a custom external MCP provider (`id`, `transport: "http" | "stdio"`, `label?`, `endpoint?`, `authMode?: "oauth" | "bearer" | "none"`, `bearerToken?`, `command?`, `args?`, `env?`, `allowPrivateNetwork?`, `tools: { generateImage?, generateVideo?, generateAudio?, poll?, jobIdField?, statusField?, outputField?, statusValues?, argMapping? }`, `models: [{ id, upstreamId?, label?, kind, tasks?, priceUsd?, priceUnit? }]`). Returns `201 { ok: true, provider }` (secrets masked).
 
 ### `PUT /api/mcp/custom-providers/:id`
 
-Update a configured custom external MCP provider.
+Update a configured custom external MCP provider → `{ ok: true, provider }`.
 
 ### `DELETE /api/mcp/custom-providers/:id`
 
-Remove a configured custom external MCP provider and close its active session if connected.
+Remove a configured custom external MCP provider and close its active session if connected → `{ ok: true, id }`.
 
 ### `POST /api/mcp/temp-references`
 
