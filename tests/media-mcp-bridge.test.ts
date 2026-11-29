@@ -9,9 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import type { McpConnectionManager } from "../lib/mcp/connectionManager.ts";
 import type { McpConnectionState } from "../lib/mcp/types.ts";
-import type { MediaAdapterContext } from "../lib/providers/media/contract.ts";
+import type { MediaAdapterContext, MediaMcpConnectionManager } from "../lib/providers/media/contract.ts";
 
 const configDir = await mkdtemp(join(tmpdir(), "ima2-mcp-bridge-config-"));
 process.env.IMA2_CONFIG_DIR = configDir;
@@ -43,7 +42,7 @@ function fakeMcpManager(options: {
 } = {}) {
   const states: Record<string, McpConnectionState> = { runway: "disconnected", higgsfield: "disconnected", ...options.states };
   const calls: ToolCall[] = [];
-  const manager = {
+  const manager: MediaMcpConnectionManager = {
     status(provider: string) {
       return { provider, state: states[provider] ?? "disconnected" };
     },
@@ -53,7 +52,7 @@ function fakeMcpManager(options: {
       if (!options.handler) return {};
       return await options.handler(entry);
     },
-  } as unknown as McpConnectionManager;
+  };
   return { manager, calls, states };
 }
 
@@ -202,7 +201,16 @@ test("runway-mcp uploads bytes, submits video, polls through completion, and dis
 
     const discovered = await runway.discoverModels!(ctx);
     assert.ok(discovered.some((m) => m.id === "runway/gen-5-preview" && m.upstreamId === "gen-5-preview"));
+
+    const discoveredRef = await runway.submit(ctx, {
+      model: "runway/gen-5-preview", task: "text-to-video", prompt: "discovered runway model",
+      aspectRatio: "16:9", inputs: [],
+    });
+    assert.equal(discoveredRef.providerJobId, "22222222-2222-4222-8222-222222222222");
+    const discoveredCall = calls.filter((c) => c.name === "generate_video").at(-1)!;
+    assert.equal(discoveredCall.args.model, "gen-5-preview");
   } finally {
+    clearModelsCatalogCache();
     await rm(snapshotDir, { recursive: true, force: true });
   }
 });
@@ -218,22 +226,25 @@ test("higgsfield-mcp uploads bytes, imports https URLs, submits with use_unlim, 
 
   const { manager, calls } = fakeMcpManager({
     states: { higgsfield: "connected" },
-    handler: ({ name }) => {
+    handler: ({ name, args }) => {
       if (name === "media_upload") return { structuredContent: { uploads: [{ upload_url: "https://storage.higgsfield.ai/put/1", media_id: "hf-up-1" }] } };
       if (name === "media_confirm") return { structuredContent: { results: [{ media_id: "hf-up-1" }] } };
       if (name === "media_import_url") return { structuredContent: { media_id: "hf-imp-2" } };
       if (name === "generate_video") return { structuredContent: { results: [{ id: "33333333-3333-4333-8333-333333333333" }] } };
       if (name === "job_status") return { structuredContent: { generation: { status: "completed", results: { rawUrl: "https://cdn.higgsfield.ai/out/clip.mp4" } } } };
       if (name === "models_explore") {
-        return {
-          structuredContent: {
-            items: [{
-              id: "cinematic_studio_4_0", name: "Cinema Studio 4.0", aspect_ratios: ["16:9", "9:16"],
-              durations: [5, 10], medias: [{ roles: ["start_image", "image"] }], parameters: [],
-            }],
-            has_more: false,
-          },
-        };
+        if (args.type === "video") {
+          return {
+            structuredContent: {
+              items: [{
+                id: "cinematic_studio_4_0", name: "Cinema Studio 4.0", aspect_ratios: ["16:9", "9:16"],
+                durations: [5, 10], medias: [{ roles: ["start_image", "image", "video"] }], parameters: [],
+              }],
+              has_more: false,
+            },
+          };
+        }
+        return { structuredContent: { items: [], has_more: false } };
       }
       throw new Error(`unexpected tool ${name}`);
     },
@@ -268,7 +279,21 @@ test("higgsfield-mcp uploads bytes, imports https URLs, submits with use_unlim, 
   assert.deepEqual(pollCall.args, { jobId: ref.providerJobId, sync: false });
 
   const discovered = await hf.discoverModels!(ctx);
-  assert.ok(discovered.some((m) => m.id === "higgsfield/cinematic-studio-4-0" && m.upstreamId === "cinematic_studio_4_0"));
+  const discoveredSpec = discovered.find((m) => m.id === "higgsfield/cinematic-studio-4-0" && m.upstreamId === "cinematic_studio_4_0");
+  assert.ok(discoveredSpec);
+  assert.ok(discoveredSpec.tasks.includes("video-to-video"));
+  assert.equal(discoveredSpec.params.maxReferenceVideos, 1);
+
+  const discoveredRef = await hf.submit(ctx, {
+    model: "higgsfield/cinematic-studio-4-0", task: "video-to-video", prompt: "discovered higgsfield model",
+    durationSec: 5, aspectRatio: "16:9",
+    inputs: [{ role: "reference-video", url: "higgsfield-media://hf-vid-9", mimeType: "video/mp4" }],
+  });
+  assert.equal(discoveredRef.providerJobId, "33333333-3333-4333-8333-333333333333");
+  const discoveredGen = calls.filter((c) => c.name === "generate_video").at(-1)!;
+  const discoveredParams = discoveredGen.args.params as Record<string, unknown>;
+  assert.equal(discoveredParams.model, "cinematic_studio_4_0");
+  assert.deepEqual(discoveredParams.medias, [{ value: "hf-vid-9", role: "video" }]);
   clearModelsCatalogCache();
 });
 
@@ -281,7 +306,7 @@ test("SSRF guard rejects loopback and non-https output URLs on poll", async () =
     (err: unknown) => normalizeMcpMediaError(err, "TEST_MCP").code === "TEST_MCP_OUTPUT_URL_INSECURE",
   );
 
-  // Non-https URLs are filtered by Runway's parser (so poll fails with NO_OUTPUT) and rejected by validateOutputUrl on Higgsfield.
+  // Non-https URLs are filtered by both Runway's and Higgsfield's parsers so poll fails with *_NO_OUTPUT.
   const rwHttp = fakeMcpManager({
     states: { runway: "connected" },
     handler: () => ({ structuredContent: { url: "http://127.0.0.1/secret.png" }, content: [{ type: "text", text: "Task SUCCEEDED" }] }),
@@ -291,15 +316,22 @@ test("SSRF guard rejects loopback and non-https output URLs on poll", async () =
     { providerJobId: "t0", resume: { kind: "image" } },
   );
   assert.equal(rwHttpState.status, "failed");
+  if (rwHttpState.status === "failed") {
+    assert.equal(rwHttpState.error.code, "RUNWAY_MCP_NO_OUTPUT");
+  }
 
   const hfHttp = fakeMcpManager({
     states: { higgsfield: "connected" },
     handler: () => ({ structuredContent: { generation: { status: "completed", results: { rawUrl: "http://127.0.0.1/secret.png" } } } }),
   });
-  await assert.rejects(
-    () => hf.poll({ apiKey: "", fetch: unusedFetch, mcpConnectionManager: hfHttp.manager }, { providerJobId: "t0h", resume: { kind: "image" } }),
-    (err: unknown) => hf.normalizeError(err).code === "HIGGSFIELD_MCP_OUTPUT_URL_INSECURE",
+  const hfHttpState = await hf.poll(
+    { apiKey: "", fetch: unusedFetch, mcpConnectionManager: hfHttp.manager },
+    { providerJobId: "t0h", resume: { kind: "image" } },
   );
+  assert.equal(hfHttpState.status, "failed");
+  if (hfHttpState.status === "failed") {
+    assert.equal(hfHttpState.error.code, "HIGGSFIELD_MCP_NO_OUTPUT");
+  }
 
   for (const url of ["https://127.0.0.1/secret.mp4", "https://169.254.169.254/latest/meta-data"]) {
     const rw = fakeMcpManager({

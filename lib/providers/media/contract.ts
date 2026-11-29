@@ -10,7 +10,18 @@
  * ctx.fetch, so tests inject a fake transport and never reach a paid endpoint.
  */
 
-import type { McpConnectionManager } from "../../mcp/connectionManager.js";
+import type { McpConnectionStatus } from "../../mcp/types.js";
+
+/** Structural subset of McpConnectionManager needed by media adapters (keeps contract.ts erasable-syntax clean). */
+export interface MediaMcpConnectionManager {
+  status(provider: string): McpConnectionStatus;
+  callTool(
+    provider: string,
+    name: string,
+    args: Record<string, unknown>,
+    options?: { signal?: AbortSignal | undefined; timeoutMs?: number | undefined },
+  ): Promise<Record<string, unknown>>;
+}
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -179,7 +190,7 @@ export interface MediaAdapterContext {
   fetch: typeof fetch;
   signal?: AbortSignal;
   /** Live MCP connection manager for route: "mcp" adapters; absent on shared web access. */
-  mcpConnectionManager?: McpConnectionManager;
+  mcpConnectionManager?: MediaMcpConnectionManager;
 }
 
 export interface MediaSubmitRequest {

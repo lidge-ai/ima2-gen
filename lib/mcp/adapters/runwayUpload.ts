@@ -51,14 +51,14 @@ function uploadSignal(signal?: AbortSignal): AbortSignal {
 
 function extractAssetUrl(complete: Record<string, unknown>): string | undefined {
   const structuredUrl = structuredOf(complete).url;
-  if (typeof structuredUrl === "string" && structuredUrl) return structuredUrl;
+  if (typeof structuredUrl === "string" && /^https:\/\//i.test(structuredUrl)) return structuredUrl;
   const urls = extractHttpsUrls(collectResultText(complete));
   return urls.find((u) => /\/datasets?\//.test(u) && !/[?&]X-Amz-/i.test(u)) ?? urls[0];
 }
 
 /** Upload an in-memory buffer; returns the Runway-hosted asset URL. */
 export async function uploadBufferToRunway(
-  manager: McpConnectionManager,
+  manager: Pick<McpConnectionManager, "callTool">,
   bytes: Uint8Array,
   options: RunwayBufferUploadOptions,
 ): Promise<string> {
@@ -112,7 +112,7 @@ export async function uploadBufferToRunway(
 
 /** Upload a validated local file; returns the Runway-hosted asset URL. */
 export async function uploadLocalMediaToRunway(
-  manager: McpConnectionManager,
+  manager: Pick<McpConnectionManager, "callTool">,
   filePath: string,
   options: { fileName: string; mimeType: string; maxBytes?: number },
 ): Promise<string> {

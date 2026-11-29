@@ -1,5 +1,6 @@
-import type { McpConnectionManager } from "../../mcp/connectionManager.js";
-import type { MediaKind, MediaModelSpec, MediaPrice, MediaProviderAdapter, MediaSubmitRequest } from "./contract.js";
+import type {
+  MediaKind, MediaMcpConnectionManager, MediaModelSpec, MediaPrice, MediaProviderAdapter, MediaSubmitRequest,
+} from "./contract.js";
 import type { ResolvedMediaCredential } from "./credentials.js";
 import type { InputLengthProbe } from "./inputLength.js";
 import type { MediaRegistry } from "./registry.js";
@@ -12,7 +13,7 @@ export interface MediaRunnerDeps {
   inputsDir: string;
   env?: Readonly<Record<string, string | undefined>>;
   /** Live MCP connection manager for route: "mcp" adapters; omitted on shared web access. */
-  mcpConnectionManager?: McpConnectionManager;
+  mcpConnectionManager?: MediaMcpConnectionManager;
   /** Transport handed to adapters and used for downloads. Tests inject a fake. */
   fetch?: typeof fetch;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;

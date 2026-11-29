@@ -1,8 +1,9 @@
-import type { McpConnectionManager } from "../../../mcp/connectionManager.js";
 import { assertPublicHttps } from "../../../mcp/downloadMediaResult.js";
 import type { MediaTaskPoll } from "../../../mcp/providerAdapter.js";
 import { listProviders } from "../../../mcp/providerRegistry.js";
-import type { MediaAdapterContext, MediaJobState, MediaOutput, MediaProviderError } from "../contract.js";
+import type {
+  MediaAdapterContext, MediaJobState, MediaMcpConnectionManager, MediaOutput, MediaProviderError,
+} from "../contract.js";
 
 export type AssertPublicTarget = (url: URL) => Promise<void>;
 
@@ -28,7 +29,7 @@ export class McpAdapterError extends Error {
   }
 }
 
-export function requireConnectedMcp(ctx: MediaAdapterContext, provider: string, _errorPrefix: string): McpConnectionManager {
+export function requireConnectedMcp(ctx: MediaAdapterContext, provider: string, _errorPrefix: string): MediaMcpConnectionManager {
   const descriptor = listProviders([provider]).find((entry) => entry.id === provider);
   if (!descriptor || !descriptor.executable) {
     throw new McpAdapterError("LOCKED", descriptor?.lockReason ?? `${provider} MCP execution is locked`, { category: "auth", status: 403 });

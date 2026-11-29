@@ -1,11 +1,16 @@
 import { config } from "../../../../config.js";
-import { runwayAdapter } from "../../../mcp/adapters/runway.js";
+import {
+  registerDiscoveredRunwayModels,
+  resolveRunwayCatalogFromTools,
+  runwayAdapter,
+} from "../../../mcp/adapters/runway.js";
 import { assertPublicHttps } from "../../../mcp/downloadMediaResult.js";
-import type { McpPresetValue } from "../../../mcp/modelCapabilities.js";
+import type { McpModelEntry, McpPresetValue } from "../../../mcp/modelCapabilities.js";
 import type { MediaJobRequest } from "../../../mcp/providerAdapter.js";
 import { loadEffectiveSnapshot } from "../../../mcp/snapshotStore.js";
 import type {
-  MediaAdapterContext, MediaInput, MediaJobRef, MediaJobState, MediaModelSpec, MediaProviderAdapter, MediaSubmitRequest,
+  MediaAdapterContext, MediaInput, MediaJobRef, MediaJobState, MediaModelSpec, MediaProviderAdapter,
+  MediaSubmitRequest, MediaTask,
 } from "../contract.js";
 import {
   McpAdapterError, normalizeMcpMediaError, rejectUnknownVendorOptions, requireConnectedMcp, toMcpPollState,
@@ -81,32 +86,70 @@ function slugifyId(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+|-+$/g, "");
 }
 
-function humanizeId(raw: string): string {
-  return raw.split(/[-_]+/).filter(Boolean).map((p) => p[0]!.toUpperCase() + p.slice(1)).join(" ");
+function durationValues(entry: McpModelEntry): number[] | undefined {
+  const param = entry.capabilities.parameters.find((p) => p.name === "duration");
+  if (!param) return undefined;
+  const nums = param.options?.filter((v): v is number => typeof v === "number");
+  if (nums && nums.length > 0) return nums;
+  if (typeof param.min === "number" && typeof param.max === "number" && param.max >= param.min && param.max - param.min <= 60) {
+    return RANGE(Math.ceil(param.min), Math.floor(param.max));
+  }
+  return undefined;
 }
 
-function enumModelsFromTool(tool: { inputSchema?: unknown } | undefined): string[] {
-  const schema = tool?.inputSchema as { properties?: { model?: { enum?: unknown } } } | undefined;
-  const values = schema?.properties?.model?.enum;
-  return Array.isArray(values) ? values.filter((v): v is string => typeof v === "string" && v.length > 0) : [];
+function stringOptions(entry: McpModelEntry, name: string): string[] | undefined {
+  const param = entry.capabilities.parameters.find((p) => p.name === name);
+  const values = param?.options?.filter((v): v is string => typeof v === "string");
+  return values && values.length > 0 ? values : undefined;
 }
 
-function discoveredFromSnapshot(snapshotDir: string, packageRoot: string): MediaModelSpec[] {
+function entryToMediaSpec(entry: McpModelEntry, kind: "image" | "video"): MediaModelSpec | null {
+  const slug = slugifyId(entry.id);
+  if (!slug) return null;
+  const roles = entry.capabilities.inputRoles;
+  const tasks: MediaTask[] = kind === "image"
+    ? (roles.includes("image_references") ? ["text-to-image", "image-to-image"] : ["text-to-image"])
+    : [
+      "text-to-video",
+      ...(roles.includes("start_image") ? ["image-to-video" as const] : []),
+      ...(roles.includes("image_references") ? ["reference-to-video" as const] : []),
+      ...(roles.includes("video_references") ? ["video-to-video" as const] : []),
+    ];
+  const durationsSec = kind === "video" ? durationValues(entry) : undefined;
+  const resolutions = stringOptions(entry, "resolution");
+  const nativeAudio = entry.capabilities.parameters.some((p) => p.name === "generateAudio");
+  return {
+    id: `runway/${slug}`, upstreamId: entry.id, vendor: "runway", label: entry.label, kind, tasks,
+    params: {
+      ...(durationsSec ? { durationsSec } : {}),
+      ...(resolutions ? { resolutions } : {}),
+      ...(entry.capabilities.aspectRatios.length > 0 ? { aspectRatios: entry.capabilities.aspectRatios } : {}),
+      ...(roles.includes("image_references") ? { maxReferenceImages: 3 } : {}),
+      ...(roles.includes("video_references") ? { maxReferenceVideos: 1 } : {}),
+      ...(nativeAudio ? { nativeAudio: true } : {}),
+    },
+    pricing: [], docsUrl: DOCS_URL,
+  };
+}
+
+function syncDiscoveredRunwaySpecs(
+  snapshotDir: string,
+  packageRoot: string,
+  discoveredSpecs: Map<string, MediaModelSpec>,
+): MediaModelSpec[] {
   const snapshot = loadEffectiveSnapshot({ snapshotDir, packageRoot, provider: "runway" });
-  if (!snapshot) return [];
+  const catalog = resolveRunwayCatalogFromTools(snapshot?.tools);
+  registerDiscoveredRunwayModels(catalog);
+  discoveredSpecs.clear();
   const extra: MediaModelSpec[] = [];
-  const pairs = [["generate_image", "image"], ["generate_video", "video"]] as const;
-  for (const [toolName, kind] of pairs) {
-    const tool = snapshot.tools.find((entry) => entry.name === toolName);
-    for (const upstreamId of enumModelsFromTool(tool)) {
-      if (KNOWN_UPSTREAM.has(upstreamId)) continue;
-      const slug = slugifyId(upstreamId);
-      if (!slug) continue;
-      extra.push({
-        id: `runway/${slug}`, upstreamId, vendor: "runway", label: humanizeId(upstreamId), kind,
-        tasks: kind === "image" ? ["text-to-image", "image-to-image"] : ["text-to-video", "image-to-video"],
-        params: {}, pricing: [], docsUrl: DOCS_URL,
-      });
+  for (const [kind, entries] of [["image", catalog.image], ["video", catalog.video]] as const) {
+    for (const entry of entries) {
+      if (KNOWN_UPSTREAM.has(entry.id)) continue;
+      const spec = entryToMediaSpec(entry, kind);
+      if (spec && !discoveredSpecs.has(spec.id)) {
+        discoveredSpecs.set(spec.id, spec);
+        extra.push(spec);
+      }
     }
   }
   return extra;
@@ -168,6 +211,7 @@ export function createRunwayMcpAdapter(options: RunwayMcpAdapterOptions = {}): M
   const assertTarget = options.assertTarget ?? assertPublicHttps;
   const snapshotDir = options.snapshotDir ?? config.mcp.snapshotDir;
   const packageRoot = options.packageRoot ?? config.storage.packageRoot;
+  const discoveredSpecs = new Map<string, MediaModelSpec>();
 
   return {
     id: "runway-mcp",
@@ -184,7 +228,7 @@ export function createRunwayMcpAdapter(options: RunwayMcpAdapterOptions = {}): M
     inputTransport: "upload",
     listModels: () => RUNWAY_MCP_SPECS,
     async discoverModels(): Promise<readonly MediaModelSpec[]> {
-      return [...RUNWAY_MCP_SPECS, ...discoveredFromSnapshot(snapshotDir, packageRoot)];
+      return [...RUNWAY_MCP_SPECS, ...syncDiscoveredRunwaySpecs(snapshotDir, packageRoot, discoveredSpecs)];
     },
     async validateKey(ctx: MediaAdapterContext): Promise<{ ok: boolean; reason?: string }> {
       return validateMcpSession(ctx, "runway");
@@ -194,7 +238,7 @@ export function createRunwayMcpAdapter(options: RunwayMcpAdapterOptions = {}): M
     },
     async submit(ctx: MediaAdapterContext, request: MediaSubmitRequest): Promise<MediaJobRef> {
       rejectUnknownVendorOptions(request.vendorOptions, ALLOWED_VENDOR_OPTIONS);
-      const spec = SPEC_BY_ID.get(request.model);
+      const spec = SPEC_BY_ID.get(request.model) ?? discoveredSpecs.get(request.model);
       if (!spec) {
         throw new McpAdapterError("MODEL_UNKNOWN", `Unknown Runway MCP model: ${request.model}`, { category: "invalid-request", status: 400 });
       }

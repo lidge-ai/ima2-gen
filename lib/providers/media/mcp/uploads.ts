@@ -1,13 +1,17 @@
+import {
+  importUrlToHiggsfield,
+  uploadBufferToHiggsfield,
+  type HiggsfieldMediaType,
+} from "../../../mcp/adapters/higgsfieldUpload.js";
+import { uploadBufferToRunway } from "../../../mcp/adapters/runwayUpload.js";
 import { assertPublicHttps } from "../../../mcp/downloadMediaResult.js";
-import { collectResultText, extractHttpsUrls } from "../../../mcp/providerAdapter.js";
 import type { MediaAdapterContext, MediaInput } from "../contract.js";
 import { McpAdapterError, requireConnectedMcp, validateOutputUrl, type AssertPublicTarget } from "./shared.js";
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
-const UPLOAD_RATIONALE = "ima2 local studio: uploading user-owned media as generation input.";
 
 export const HIGGSFIELD_MEDIA_PREFIX = "higgsfield-media://";
-export type HiggsfieldMediaType = "image" | "video" | "audio";
+export type { HiggsfieldMediaType };
 
 export function parseHiggsfieldMediaId(url: string): string | null {
   if (!url.startsWith(HIGGSFIELD_MEDIA_PREFIX)) return null;
@@ -19,11 +23,6 @@ export function higgsfieldMediaTypeFor(mimeType: string): HiggsfieldMediaType {
   if (mimeType.startsWith("video/")) return "video";
   if (mimeType.startsWith("audio/")) return "audio";
   return "image";
-}
-
-function structuredOf(result: Record<string, unknown>): Record<string, unknown> {
-  const value = result.structuredContent;
-  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
 function filenameForMime(mimeType: string): string {
@@ -50,49 +49,46 @@ function requireBytes(input: MediaInput): Uint8Array {
   return bytes;
 }
 
-function findRunwayUploadId(result: Record<string, unknown>): string | null {
-  const structured = structuredOf(result);
-  if (typeof structured.uploadId === "string" && structured.uploadId) return structured.uploadId;
-  const match = collectResultText(result).match(/uploadId:?\s*`?([0-9a-f-]{36})/i);
-  return match?.[1] ?? null;
-}
-
-function findRunwayUploadUrl(result: Record<string, unknown>): string | null {
-  const structured = structuredOf(result);
-  for (const key of ["uploadUrls", "urls", "parts"]) {
-    const value = structured[key];
-    if (!Array.isArray(value) || value.length === 0) continue;
-    const first = value[0];
-    const url = typeof first === "string" ? first : (first as { url?: unknown })?.url;
-    if (typeof url === "string" && url) return url;
+function mapUploadError(error: unknown): never {
+  if (error instanceof McpAdapterError) throw error;
+  if (!(error instanceof Error)) throw error;
+  const msg = error.message;
+  if (msg === "MCP_UPLOAD_EMPTY") {
+    throw new McpAdapterError("UPLOAD_EMPTY", "Upload input bytes are empty", { category: "invalid-request", status: 400 });
   }
-  if (typeof structured.uploadUrl === "string" && structured.uploadUrl) return structured.uploadUrl;
-  return extractHttpsUrls(collectResultText(result)).find((u) => /[?&]X-Amz-/i.test(u)) ?? null;
-}
-
-async function putPresignedBytes(
-  ctx: MediaAdapterContext,
-  rawUrl: string,
-  bytes: Uint8Array,
-  mimeType: string,
-  assertTarget: AssertPublicTarget,
-): Promise<Response> {
-  const safeUrl = await validateOutputUrl(rawUrl, assertTarget);
-  const response = await ctx.fetch(safeUrl, {
-    method: "PUT",
-    redirect: "error",
-    body: new Uint8Array(bytes),
-    headers: { "content-type": mimeType, "content-length": String(bytes.byteLength) },
-    ...(ctx.signal ? { signal: ctx.signal } : {}),
-  });
-  if (!response.ok) {
-    throw new McpAdapterError("UPLOAD_PUT_FAILED", `Presigned upload failed with HTTP ${response.status}`, {
-      category: response.status >= 500 ? "upstream" : "invalid-request",
-      status: response.status,
-      retryable: response.status >= 500,
+  if (msg === "MCP_UPLOAD_TOO_LARGE") {
+    throw new McpAdapterError("UPLOAD_TOO_LARGE", `Upload input exceeds ${MAX_UPLOAD_BYTES} bytes`, { category: "invalid-request", status: 400 });
+  }
+  if (msg.startsWith("MCP_UPLOAD_PUT_FAILED:")) {
+    const parsed = Number(msg.slice("MCP_UPLOAD_PUT_FAILED:".length));
+    const status = Number.isInteger(parsed) && parsed >= 100 && parsed <= 599 ? parsed : 502;
+    throw new McpAdapterError("UPLOAD_PUT_FAILED", `Presigned upload failed with HTTP ${status}`, {
+      category: status >= 500 ? "upstream" : "invalid-request",
+      status,
+      retryable: status >= 500,
     });
   }
-  return response;
+  const upstreamCodes = [
+    "MCP_UPLOAD_INIT_INVALID",
+    "MCP_UPLOAD_ETAG_MISSING",
+    "MCP_UPLOAD_COMPLETE_INVALID",
+    "MCP_UPLOAD_CONFIRM_FAILED",
+    "MCP_UPLOAD_CONFIRM_INVALID",
+    "MCP_IMPORT_URL_FAILED",
+    "MCP_IMPORT_URL_INVALID",
+  ] as const;
+  for (const prefix of upstreamCodes) {
+    if (msg === prefix || msg.startsWith(`${prefix}:`)) {
+      throw new McpAdapterError(prefix.slice(4), msg, { category: "upstream", status: 502 });
+    }
+  }
+  throw error;
+}
+
+function validatedTarget(assertTarget: AssertPublicTarget): AssertPublicTarget {
+  return async (url: URL) => {
+    await validateOutputUrl(url.toString(), assertTarget);
+  };
 }
 
 export async function uploadRunwayInput(
@@ -102,42 +98,19 @@ export async function uploadRunwayInput(
 ): Promise<{ url: string }> {
   const manager = requireConnectedMcp(ctx, "runway", "RUNWAY_MCP");
   const bytes = requireBytes(input);
-  const callOpts = ctx.signal ? { signal: ctx.signal } : {};
-  const init = await manager.callTool("runway", "init_upload", {
-    rationale: UPLOAD_RATIONALE,
-    filename: filenameForMime(input.mimeType),
-    fileSize: bytes.byteLength,
-    mimeType: input.mimeType,
-  }, callOpts);
-  const uploadId = findRunwayUploadId(init);
-  const uploadUrl = findRunwayUploadUrl(init);
-  if (!uploadId || !uploadUrl) {
-    throw new McpAdapterError("UPLOAD_INIT_INVALID", "Runway init_upload did not return uploadId and presigned URL", { category: "upstream", status: 502 });
+  try {
+    const assetUrl = await uploadBufferToRunway(manager, bytes, {
+      filename: filenameForMime(input.mimeType),
+      mimeType: input.mimeType,
+      maxBytes: MAX_UPLOAD_BYTES,
+      fetchImpl: ctx.fetch,
+      signal: ctx.signal,
+      assertTarget: validatedTarget(assertTarget),
+    });
+    return { url: await validateOutputUrl(assetUrl, assertTarget) };
+  } catch (error) {
+    mapUploadError(error);
   }
-  const putRes = await putPresignedBytes(ctx, uploadUrl, bytes, input.mimeType, assertTarget);
-  const etag = putRes.headers.get("etag");
-  if (!etag) {
-    throw new McpAdapterError("UPLOAD_ETAG_MISSING", "Runway upload PUT response lacked ETag", { category: "upstream", status: 502 });
-  }
-  const complete = await manager.callTool("runway", "complete_upload", {
-    rationale: UPLOAD_RATIONALE,
-    uploadId,
-    parts: [{ partNumber: 1, etag: etag.replaceAll('"', "") }],
-  }, callOpts);
-  const text = collectResultText(complete);
-  const assetUrl =
-    (typeof structuredOf(complete).url === "string" && (structuredOf(complete).url as string)) ||
-    extractHttpsUrls(text).find((u) => /\/datasets?\//.test(u) && !/[?&]X-Amz-/i.test(u)) ||
-    extractHttpsUrls(text)[0];
-  if (!assetUrl) {
-    throw new McpAdapterError("UPLOAD_COMPLETE_INVALID", "Runway complete_upload did not return an asset URL", { category: "upstream", status: 502 });
-  }
-  return { url: await validateOutputUrl(assetUrl, assertTarget) };
-}
-
-function providerErrorText(result: Record<string, unknown>): string | null {
-  const error = structuredOf(result).error;
-  return typeof error === "string" && error ? error.slice(0, 120) : null;
 }
 
 export async function uploadHiggsfieldInput(
@@ -147,34 +120,19 @@ export async function uploadHiggsfieldInput(
 ): Promise<{ url: string }> {
   const manager = requireConnectedMcp(ctx, "higgsfield", "HIGGSFIELD_MCP");
   const bytes = requireBytes(input);
-  const callOpts = ctx.signal ? { signal: ctx.signal } : {};
-  const init = await manager.callTool("higgsfield", "media_upload", {
-    filename: filenameForMime(input.mimeType),
-    content_type: input.mimeType,
-  }, callOpts);
-  const uploads = structuredOf(init).uploads;
-  const slot = Array.isArray(uploads) ? (uploads[0] as Record<string, unknown> | undefined) : undefined;
-  const uploadUrl = typeof slot?.upload_url === "string" ? slot.upload_url : null;
-  const mediaId = typeof slot?.media_id === "string" ? slot.media_id : null;
-  if (!uploadUrl || !mediaId) {
-    const detail = providerErrorText(init);
-    throw new McpAdapterError("UPLOAD_INIT_INVALID", `Higgsfield media_upload failed${detail ? `: ${detail}` : ""}`, { category: "upstream", status: 502 });
+  try {
+    const mediaId = await uploadBufferToHiggsfield(manager, bytes, {
+      filename: filenameForMime(input.mimeType),
+      mimeType: input.mimeType,
+      maxBytes: MAX_UPLOAD_BYTES,
+      fetchImpl: ctx.fetch,
+      signal: ctx.signal,
+      assertTarget: validatedTarget(assertTarget),
+    });
+    return { url: `${HIGGSFIELD_MEDIA_PREFIX}${mediaId}` };
+  } catch (error) {
+    mapUploadError(error);
   }
-  await putPresignedBytes(ctx, uploadUrl, bytes, input.mimeType, assertTarget);
-  const confirmed = await manager.callTool("higgsfield", "media_confirm", {
-    type: higgsfieldMediaTypeFor(input.mimeType),
-    media_id: mediaId,
-  }, callOpts);
-  const confirmError = providerErrorText(confirmed);
-  if (confirmError) {
-    throw new McpAdapterError("UPLOAD_CONFIRM_FAILED", `Higgsfield media_confirm failed: ${confirmError}`, { category: "upstream", status: 502 });
-  }
-  const results = structuredOf(confirmed).results;
-  const confirmedId = Array.isArray(results) ? (results[0] as Record<string, unknown> | undefined)?.media_id : undefined;
-  if (typeof confirmedId !== "string" || !confirmedId) {
-    throw new McpAdapterError("UPLOAD_CONFIRM_INVALID", "Higgsfield media_confirm did not return a media_id", { category: "upstream", status: 502 });
-  }
-  return { url: `${HIGGSFIELD_MEDIA_PREFIX}${confirmedId}` };
 }
 
 export async function importHiggsfieldUrl(
@@ -185,17 +143,12 @@ export async function importHiggsfieldUrl(
 ): Promise<string> {
   const manager = requireConnectedMcp(ctx, "higgsfield", "HIGGSFIELD_MCP");
   const safeUrl = await validateOutputUrl(rawUrl, assertTarget);
-  const result = await manager.callTool("higgsfield", "media_import_url", {
-    url: safeUrl,
-    type: mediaType,
-  }, ctx.signal ? { signal: ctx.signal } : {});
-  const detail = providerErrorText(result);
-  if (detail) {
-    throw new McpAdapterError("IMPORT_URL_FAILED", `Higgsfield media_import_url failed: ${detail}`, { category: "upstream", status: 502 });
+  try {
+    return await importUrlToHiggsfield(manager, safeUrl, mediaType, {
+      signal: ctx.signal,
+      assertTarget: validatedTarget(assertTarget),
+    });
+  } catch (error) {
+    mapUploadError(error);
   }
-  const mediaId = structuredOf(result).media_id;
-  if (typeof mediaId !== "string" || !mediaId) {
-    throw new McpAdapterError("IMPORT_URL_INVALID", "Higgsfield media_import_url did not return a media_id", { category: "upstream", status: 502 });
-  }
-  return mediaId;
 }

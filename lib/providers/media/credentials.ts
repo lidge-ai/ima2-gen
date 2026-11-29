@@ -1,8 +1,7 @@
 import { readFile } from "node:fs/promises";
-import type { McpConnectionManager } from "../../mcp/connectionManager.js";
 import { listProviders } from "../../mcp/providerRegistry.js";
 import type { McpConnectionState } from "../../mcp/types.js";
-import type { MediaCredentialSpec, MediaProviderAdapter } from "./contract.js";
+import type { MediaCredentialSpec, MediaMcpConnectionManager, MediaProviderAdapter } from "./contract.js";
 
 export type MediaKeySource = "env" | "config" | "none";
 
@@ -70,7 +69,7 @@ function resolveApiKey(spec: MediaCredentialSpec, lookup: MediaKeyLookup): { api
   return fromFile ? { apiKey: fromFile, source: "config" } : { source: "none" };
 }
 
-function snapshotMcpProvider(providerId: string, mcpManager?: McpConnectionManager): McpProviderStateSnapshot {
+function snapshotMcpProvider(providerId: string, mcpManager?: MediaMcpConnectionManager): McpProviderStateSnapshot {
   const descriptor = listProviders([providerId]).find((entry) => entry.id === providerId);
   const executable = descriptor?.executable === true;
   let state: McpConnectionState = "disconnected";
@@ -88,7 +87,7 @@ function snapshotMcpProvider(providerId: string, mcpManager?: McpConnectionManag
   };
 }
 
-function loadMcpSnapshots(mcpManager?: McpConnectionManager): Record<string, McpProviderStateSnapshot> {
+function loadMcpSnapshots(mcpManager?: MediaMcpConnectionManager): Record<string, McpProviderStateSnapshot> {
   const out: Record<string, McpProviderStateSnapshot> = {};
   for (const descriptor of listProviders([])) {
     out[descriptor.id] = snapshotMcpProvider(descriptor.id, mcpManager);
@@ -168,7 +167,7 @@ export class MediaKeySnapshot {
   static async load(
     configFile: string,
     env: Readonly<Record<string, string | undefined>> = process.env,
-    mcpManager?: McpConnectionManager,
+    mcpManager?: MediaMcpConnectionManager,
   ): Promise<MediaKeySnapshot> {
     return new MediaKeySnapshot({
       env,

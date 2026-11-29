@@ -36,8 +36,10 @@ export function useMcpConnect(mcpProvider: string): McpConnectController {
 
   const aliveRef = useRef(true);
   const timerRef = useRef<number | null>(null);
+  const pollSeqRef = useRef(0);
 
   const stopPolling = useCallback(() => {
+    pollSeqRef.current += 1;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -49,6 +51,7 @@ export function useMcpConnect(mcpProvider: string): McpConnectController {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      pollSeqRef.current += 1;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
   }, []);
@@ -72,17 +75,19 @@ export function useMcpConnect(mcpProvider: string): McpConnectController {
 
   const startPolling = useCallback(() => {
     stopPolling();
+    const seq = ++pollSeqRef.current;
     setPolling(true);
     setTimedOut(false);
     let attempts = 0;
 
     const tick = async () => {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || pollSeqRef.current !== seq) return;
       attempts += 1;
       try {
         const status = await studio.client.mcp.status(mcpProvider);
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || pollSeqRef.current !== seq) return;
         await applyStatus(status);
+        if (!aliveRef.current || pollSeqRef.current !== seq) return;
         if (status.state === "connected" || status.state === "error" || status.state === "offline") {
           stopPolling();
           return;
@@ -90,7 +95,7 @@ export function useMcpConnect(mcpProvider: string): McpConnectController {
       } catch {
         /* keep polling until bounded limit */
       }
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || pollSeqRef.current !== seq) return;
       if (attempts >= MAX_POLLS) {
         stopPolling();
         setTimedOut(true);
@@ -117,7 +122,13 @@ export function useMcpConnect(mcpProvider: string): McpConnectController {
       }
       await applyStatus(status);
       if (status.authorizationUrl) {
-        if (popup) {
+        if (!/^https:\/\//i.test(status.authorizationUrl)) {
+          popup?.close();
+          setError("MCP_AUTH_URL_INVALID");
+          return;
+        }
+        if (popup && !popup.closed) {
+          popup.opener = null;
           popup.location.href = status.authorizationUrl;
         } else {
           setPopupBlockedUrl(status.authorizationUrl);

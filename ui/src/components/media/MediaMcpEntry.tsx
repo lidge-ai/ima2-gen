@@ -25,8 +25,10 @@ function useMcpEntryFlow(mcpProvider: string, providerLabel: string, onDone?: ()
   const [error, setError] = useState<string | null>(null);
   const aliveRef = useRef(true);
   const timerRef = useRef<number | null>(null);
+  const pollSeqRef = useRef(0);
 
   const stopPolling = useCallback(() => {
+    pollSeqRef.current += 1;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -38,6 +40,7 @@ function useMcpEntryFlow(mcpProvider: string, providerLabel: string, onDone?: ()
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      pollSeqRef.current += 1;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
   }, []);
@@ -61,21 +64,23 @@ function useMcpEntryFlow(mcpProvider: string, providerLabel: string, onDone?: ()
 
   const startPolling = useCallback(() => {
     stopPolling();
+    const seq = ++pollSeqRef.current;
     setPolling(true);
     setTimedOut(false);
     let attempts = 0;
     const tick = async () => {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || pollSeqRef.current !== seq) return;
       attempts += 1;
       try {
         const status = await getMcpProviderStatus(mcpProvider);
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || pollSeqRef.current !== seq) return;
         await handleStatus(status);
+        if (!aliveRef.current || pollSeqRef.current !== seq) return;
         if (status.state === "connected" || status.state === "error" || status.state === "offline") return;
       } catch {
         /* keep polling within bounded attempts */
       }
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || pollSeqRef.current !== seq) return;
       if (attempts >= MAX_POLLS) {
         stopPolling();
         setTimedOut(true);

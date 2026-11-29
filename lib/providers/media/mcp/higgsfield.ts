@@ -123,6 +123,7 @@ function entryToMediaSpec(entry: McpModelEntry, kind: "image" | "video"): MediaM
       "text-to-video",
       ...(roles.includes("start_image") ? ["image-to-video" as const] : []),
       ...(roles.includes("image_references") ? ["reference-to-video" as const] : []),
+      ...(roles.includes("video_references") ? ["video-to-video" as const] : []),
     ];
   const resolutions = stringOptions(entry, "resolution");
   const qualities = stringOptions(entry, "quality");
@@ -135,6 +136,7 @@ function entryToMediaSpec(entry: McpModelEntry, kind: "image" | "video"): MediaM
       ...(qualities ? { qualities } : {}),
       ...(entry.capabilities.aspectRatios.length > 0 ? { aspectRatios: entry.capabilities.aspectRatios } : {}),
       ...(roles.includes("image_references") ? { maxReferenceImages: 4 } : {}),
+      ...(roles.includes("video_references") ? { maxReferenceVideos: 1 } : {}),
       options: [USE_UNLIM_OPTION],
     },
     pricing: [], docsUrl: DOCS_URL,
@@ -211,6 +213,7 @@ export interface HiggsfieldMcpAdapterOptions {
 
 export function createHiggsfieldMcpAdapter(options: HiggsfieldMcpAdapterOptions = {}): MediaProviderAdapter {
   const assertTarget = options.assertTarget ?? assertPublicHttps;
+  const discoveredSpecs = new Map<string, MediaModelSpec>();
 
   return {
     id: "higgsfield-mcp",
@@ -230,12 +233,16 @@ export function createHiggsfieldMcpAdapter(options: HiggsfieldMcpAdapterOptions 
       if (!validateMcpSession(ctx, "higgsfield").ok || !ctx.mcpConnectionManager) return [...HIGGSFIELD_MCP_SPECS];
       const manager = ctx.mcpConnectionManager;
       const live = await getProviderModels("higgsfield", manager.callTool.bind(manager), ctx.signal ? { signal: ctx.signal } : {});
+      discoveredSpecs.clear();
       const extra: MediaModelSpec[] = [];
       for (const [kind, entries] of [["image", live.image], ["video", live.video]] as const) {
         for (const entry of entries) {
           if (KNOWN_UPSTREAM.has(entry.id)) continue;
           const spec = entryToMediaSpec(entry, kind);
-          if (spec) extra.push(spec);
+          if (spec && !discoveredSpecs.has(spec.id)) {
+            discoveredSpecs.set(spec.id, spec);
+            extra.push(spec);
+          }
         }
       }
       return [...HIGGSFIELD_MCP_SPECS, ...extra];
@@ -248,7 +255,7 @@ export function createHiggsfieldMcpAdapter(options: HiggsfieldMcpAdapterOptions 
     },
     async submit(ctx: MediaAdapterContext, request: MediaSubmitRequest): Promise<MediaJobRef> {
       rejectUnknownVendorOptions(request.vendorOptions, ALLOWED_VENDOR_OPTIONS);
-      const spec = SPEC_BY_ID.get(request.model);
+      const spec = SPEC_BY_ID.get(request.model) ?? discoveredSpecs.get(request.model);
       if (!spec) {
         throw new McpAdapterError("MODEL_UNKNOWN", `Unknown Higgsfield MCP model: ${request.model}`, { category: "invalid-request", status: 400 });
       }

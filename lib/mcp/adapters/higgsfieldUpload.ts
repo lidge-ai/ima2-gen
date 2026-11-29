@@ -40,7 +40,7 @@ function uploadSignal(signal?: AbortSignal): AbortSignal {
 
 /** Upload an in-memory buffer; returns the higgsfield media_id for medias[].value. */
 export async function uploadBufferToHiggsfield(
-  manager: McpConnectionManager,
+  manager: Pick<McpConnectionManager, "callTool">,
   bytes: Uint8Array,
   options: HiggsfieldBufferUploadOptions,
 ): Promise<string> {
@@ -93,7 +93,7 @@ export async function uploadBufferToHiggsfield(
 
 /** Upload a validated local file; returns the higgsfield media_id for medias[].value. */
 export async function uploadLocalMediaToHiggsfield(
-  manager: McpConnectionManager,
+  manager: Pick<McpConnectionManager, "callTool">,
   filePath: string,
   options: { fileName: string; mimeType: string; maxBytes?: number },
 ): Promise<string> {
@@ -107,11 +107,15 @@ export async function uploadLocalMediaToHiggsfield(
 
 /** Import a public https URL into a higgsfield media_id via media_import_url. */
 export async function importUrlToHiggsfield(
-  manager: McpConnectionManager,
+  manager: Pick<McpConnectionManager, "callTool">,
   url: string,
   type: HiggsfieldMediaType,
+  options: { signal?: AbortSignal | undefined; assertTarget?: ((url: URL) => Promise<void>) | undefined } = {},
 ): Promise<string> {
-  const result = await manager.callTool("higgsfield", "media_import_url", { url, type });
+  if (options.assertTarget) await options.assertTarget(new URL(url));
+  const result = options.signal
+    ? await manager.callTool("higgsfield", "media_import_url", { url, type }, { signal: options.signal })
+    : await manager.callTool("higgsfield", "media_import_url", { url, type });
   const detail = providerError(result);
   if (detail) throw new Error(`MCP_IMPORT_URL_FAILED:${detail}`);
   const mediaId = structuredOf(result).media_id;
