@@ -57,13 +57,15 @@ export interface MediaParams {
   taskFields?: Readonly<Record<string, MediaTaskFields>>;
 }
 
-export type MediaRouteKind = "direct" | "aggregator" | "local" | "mcp";
+export type MediaRouteKind = "direct" | "aggregator" | "local" | "mcp" | "session";
 
 export type MediaMcpState = "disconnected" | "connecting" | "auth_required" | "connected" | "offline" | "error";
 
+export type MediaSessionState = "ready" | "not_logged_in" | "reauth_required";
+
 export interface MediaRoute {
   adapter: string;
-  /** "local" runs on the user's own machine; "mcp" runs on a connected MCP account. */
+  /** "local" runs on the user's own machine; "mcp" runs on a connected MCP account; "session" runs on a signed-in OAuth session. */
   route: MediaRouteKind;
   label: string;
   logo: MediaLogo | null;
@@ -77,6 +79,7 @@ export interface MediaRoute {
   hasKey: boolean;
   keyless?: boolean;
   mcpProvider?: string;
+  sessionProvider?: string;
 }
 
 export interface MediaModel {
@@ -110,6 +113,9 @@ export interface MediaAdapter {
   mcpState?: MediaMcpState;
   mcpExecutable?: boolean;
   mcpLockReason?: string;
+  sessionProvider?: string;
+  sessionState?: MediaSessionState;
+  sessionLoginCommand?: string;
 }
 
 const RETIRING: readonly string[] = ["deprecated", "legacy", "retiring"];

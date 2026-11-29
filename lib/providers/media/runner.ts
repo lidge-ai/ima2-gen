@@ -27,7 +27,12 @@ function checkTransport(adapter: MediaProviderAdapter, inputs: readonly MediaInp
 
 /** Synchronous-to-the-caller checks: model, route, key, parameters, inputs. Nothing is sent upstream. */
 export async function prepareMediaJob(deps: MediaRunnerDeps, body: MediaJobBody): Promise<PreparedMediaJob> {
-  const keys = await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env, deps.mcpConnectionManager);
+  const keys = await MediaKeySnapshot.load(
+    deps.configFile,
+    deps.env ?? process.env,
+    deps.mcpConnectionManager,
+    deps.sessionRuntime?.snapshot(),
+  );
   const selection = selectMediaRoute(deps.registry.getModel(body.model), {
     modelId: body.model,
     adapterId: body.adapter,
@@ -149,6 +154,16 @@ async function executeMediaJob(deps: MediaRunnerDeps, prepared: PreparedMediaJob
   };
   const state: ExecState = { job: null, finish: {} };
   try {
+    if (adapter.credential.sessionProvider) {
+      if (!deps.sessionRuntime) {
+        throw new MediaJobError("MEDIA_KEY_MISSING", `Sign in to ${adapter.label} to use ${adapter.id}`, { status: 400, category: "auth" });
+      }
+      const opened = await deps.sessionRuntime.open(adapter.credential.sessionProvider, controller.signal);
+      if (opened.secrets?.length) credential.secrets.push(...opened.secrets);
+      actx.apiKey = opened.apiKey;
+      if (opened.fetch) actx.fetch = opened.fetch;
+      if (opened.baseUrl) actx.baseUrl = opened.baseUrl;
+    }
     return await runToCompletion(deps, prepared, opts, actx, state);
   } catch (error) {
     if (controller.signal.aborted || isJobCanceled(opts.requestId)) {

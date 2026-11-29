@@ -213,3 +213,33 @@ test("an MCP route carries MCP metadata, quotes account credits, and is excluded
   assert.equal(toKeyStatuses(withMcp).some((k) => k.keyVocabulary === "runway-mcp"), false, "MCP accounts are never API keys");
   assert.deepEqual(toQuote({ state: "account" }), { state: "account" });
 });
+
+test("a session route carries OAuth session metadata and is excluded from API key statuses", () => {
+  const wire = wireCatalog(new Keys(["openai"]));
+  const sessionAdapter = {
+    id: "openai-oauth", label: "ChatGPT (GPT OAuth)", route: "session" as const, keyVocabulary: "openai-oauth", consoleUrl: "https://chatgpt.com",
+    keyPrefix: null, hasKey: false, keySource: null, extraFields: [], modelCount: 1,
+    sessionProvider: "openai-oauth", sessionState: "not_logged_in" as const, sessionLoginCommand: "ima2 login",
+  };
+  const sessionModel = {
+    id: "openai/gpt-image-2", label: "GPT Image 2", vendor: "openai", kind: "image" as const,
+    tasks: ["text-to-image" as const], defaultRoute: null,
+    routes: [{
+      adapter: "openai-oauth", route: "session" as const, label: "ChatGPT (GPT OAuth)", upstreamId: "gpt-image-2",
+      tasks: ["text-to-image" as const], params: {}, pricing: [], docsUrl: "", hasKey: false, sessionProvider: "openai-oauth",
+    }],
+  };
+  const withSession = {
+    models: [...wire.models.filter((m) => m.id !== "openai/gpt-image-2"), sessionModel],
+    adapters: [...wire.adapters, sessionAdapter],
+  };
+  const catalog = toCatalog(withSession);
+  const provider = catalog.providers.find((p) => p.id === "openai-oauth");
+  assert.deepEqual(
+    [provider?.route, provider?.sessionProvider, provider?.sessionState, provider?.sessionLoginCommand],
+    ["session", "openai-oauth", "not_logged_in", "ima2 login"],
+  );
+  const route = catalog.models.find((m) => m.id === "openai/gpt-image-2")?.routes[0];
+  assert.deepEqual([route?.route, route?.sessionProvider, route?.keyConfigured], ["session", "openai-oauth", false]);
+  assert.equal(toKeyStatuses(withSession).some((k) => k.keyVocabulary === "openai-oauth"), false, "OAuth sessions are never API keys");
+});

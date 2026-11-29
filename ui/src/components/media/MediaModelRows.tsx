@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { useI18n } from "../../i18n";
 import { makerName, type MediaModel } from "../../lib/mediaCatalog";
-import { isMcpOnlyModel, modelFacts, type ModelFacts, type Suggestion } from "../../lib/mediaModelList";
+import { isMcpOnlyModel, isSessionOnlyModel, modelFacts, type ModelFacts, type Suggestion } from "../../lib/mediaModelList";
 import type { ClassicTask } from "../../lib/mediaTasks";
 import { CheckIcon } from "../controls";
 import { MediaLogo } from "./MediaLogo";
@@ -22,11 +22,12 @@ export function MediaModelRow({ model, task, selected, onPick, reason, facts: gi
   const { t } = useI18n();
   const facts = given ?? modelFacts(model, task);
   const mcpOnly = isMcpOnlyModel(model, task);
+  const sessionOnly = isSessionOnlyModel(model, task);
   const resolution = resolutionText(facts);
   const duration = durationText(facts, t);
   const priceLabel = facts.local && !facts.price
     ? t("mediaPicker.localFree")
-    : mcpOnly && !facts.price
+    : (mcpOnly || sessionOnly) && !facts.price
       ? t("mediaPicker.accountCredits")
       : fromPrice(facts.price, t);
   return (
@@ -37,6 +38,7 @@ export function MediaModelRow({ model, task, selected, onPick, reason, facts: gi
           <span className="media-row__name">
             {model.label}
             {mcpOnly ? <span className="media-row__tag">{t("mediaPicker.mcp")}</span> : null}
+            {sessionOnly ? <span className="media-row__tag">{t("mediaPicker.session")}</span> : null}
             {facts.audio ? <span className="media-row__tag">{t("mediaPicker.audioTag")}</span> : null}
             {facts.voice ? <span className="media-row__tag">{t("mediaPicker.voiceTag")}</span> : null}
             {model.retiring ? <span className="media-row__tag">{t("mediaPicker.retiring")}</span> : null}

@@ -106,6 +106,8 @@ export const VENDOR_ALIASES: Readonly<Record<string, string>> = {
   hunyuan: "tencent",
   "sand.ai": "sand-ai",
   "comfy-local": "comfy",
+  "openai-oauth": "openai",
+  "xai-oauth": "xai",
   "runway-mcp": "runway",
   "higgsfield-mcp": "higgsfield",
 };

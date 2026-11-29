@@ -2,7 +2,7 @@ import { useState } from "react";
 import { EDIT_TASKS, editRoutes, type Catalog, type EditForm, type EditTask } from "@ima2/studio-kit";
 import { messages, useT } from "../../i18n.ts";
 import { navigate } from "../../router.ts";
-import { mcpRouteMeta, routeKindLabel, routeName, routePrice } from "../../ui/format.ts";
+import { mcpRouteMeta, routeKindLabel, routeName, routePrice, sessionRouteMeta } from "../../ui/format.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyNotice } from "../../ui/KeyNotice.tsx";
 import { ModelPicker } from "../../ui/ModelPicker.tsx";
@@ -116,7 +116,9 @@ function RouteTile({ edit }: { edit: Edit }) {
       ? routeKindLabel("local")
       : route.route === "mcp"
         ? mcpRouteMeta(route)
-        : [routeKindLabel(route.route), route.keyConfigured ? routePrice(route) : t("noKey")].join(" · "),
+        : route.route === "session"
+          ? sessionRouteMeta(route)
+          : [routeKindLabel(route.route), route.keyConfigured ? routePrice(route) : t("noKey")].join(" · "),
   }));
   return <SettingTile caption={t("route")} value={edit.state.provider} options={[{ value: "", label: t("automatic") }, ...options]} onChange={edit.pickRoute} />;
 }

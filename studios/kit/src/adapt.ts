@@ -42,6 +42,7 @@ function toModel(model: WireModel): CatalogModel {
       pricing: r.pricing, docsUrl: r.docsUrl, keyConfigured: r.hasKey, tasks: r.tasks,
       ...(r.keyless ? { keyless: true } : {}),
       ...(r.mcpProvider ? { mcpProvider: r.mcpProvider } : {}),
+      ...(r.sessionProvider ? { sessionProvider: r.sessionProvider } : {}),
     })),
     routeParams: Object.fromEntries(routes.map((r) => [r.adapter, r.params])),
     defaultRoute: model.defaultRoute,
@@ -74,6 +75,9 @@ function toProvider(a: WireAdapter): CatalogProvider {
     ...(a.mcpState ? { mcpState: a.mcpState } : {}),
     ...(a.mcpExecutable !== undefined ? { mcpExecutable: a.mcpExecutable } : {}),
     ...(a.mcpLockReason ? { mcpLockReason: a.mcpLockReason } : {}),
+    ...(a.sessionProvider ? { sessionProvider: a.sessionProvider } : {}),
+    ...(a.sessionState ? { sessionState: a.sessionState } : {}),
+    ...(a.sessionLoginCommand ? { sessionLoginCommand: a.sessionLoginCommand } : {}),
     extraFields: a.extraFields.map((f) => ({ name: f.name, secret: f.secret, required: f.required })),
   };
 }
@@ -85,8 +89,8 @@ export function toCatalog(wire: WireCatalog): Catalog {
 /** One status per key vocabulary, built from the catalog's adapter list (several adapters can share a key). */
 export function toKeyStatuses(wire: WireCatalog): KeyStatus[] {
   const byVocab = new Map<string, WireAdapter[]>();
-  // Keyless lanes (local servers) and MCP account lanes have no API key to paste or show a status for.
-  for (const a of wire.adapters.filter((adapter) => !adapter.keyless && !adapter.mcpProvider && adapter.route !== "mcp")) {
+  // Keyless lanes (local servers), MCP account lanes and OAuth session lanes have no API key to paste or show a status for.
+  for (const a of wire.adapters.filter((adapter) => !adapter.keyless && !adapter.mcpProvider && adapter.route !== "mcp" && !adapter.sessionProvider && adapter.route !== "session")) {
     byVocab.set(a.keyVocabulary, [...(byVocab.get(a.keyVocabulary) ?? []), a]);
   }
   return [...byVocab.entries()].map(([vocab, adapters]) => {

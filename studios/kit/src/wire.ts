@@ -12,7 +12,9 @@ export interface WireLogo {
   source?: string;
 }
 
-export type WireRouteKind = "direct" | "aggregator" | "local" | "mcp";
+export type WireRouteKind = "direct" | "aggregator" | "local" | "mcp" | "session";
+
+export type WireSessionState = "ready" | "not_logged_in" | "reauth_required";
 
 export type WireMcpState = "disconnected" | "connecting" | "auth_required" | "connected" | "offline" | "error";
 
@@ -49,6 +51,8 @@ export interface WireRoute {
   keyless?: boolean;
   /** MCP provider id when route === "mcp". */
   mcpProvider?: string;
+  /** OAuth session provider id when route === "session". */
+  sessionProvider?: string;
 }
 
 export interface WireModel {
@@ -89,6 +93,9 @@ export interface WireAdapter {
   mcpState?: WireMcpState;
   mcpExecutable?: boolean;
   mcpLockReason?: string;
+  sessionProvider?: string;
+  sessionState?: WireSessionState;
+  sessionLoginCommand?: string;
 }
 
 export interface WireCatalog {

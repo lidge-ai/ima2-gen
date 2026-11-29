@@ -9,6 +9,7 @@ const M = messages(
   {
     keys: "Check the key",
     reconnect: "Reconnect {provider}",
+    checkAccount: "Check {provider} sign-in",
     topUp: "Add credit at {provider}",
     newTab: "(new tab)",
     retry: "Try again",
@@ -17,6 +18,7 @@ const M = messages(
   {
     keys: "키 확인하기",
     reconnect: "{provider} 다시 연결",
+    checkAccount: "{provider} 로그인 확인",
     topUp: "{provider}에서 크레딧 충전",
     newTab: "(새 탭)",
     retry: "다시 시도",
@@ -59,9 +61,20 @@ export function JobRecovery({ job, error }: { job: Job; error: JobError }) {
   const action = actionFor(error.category);
   if (action === "keys") {
     const isMcp = provider?.route === "mcp";
+    const isSession = provider?.route === "session";
+    const focus = isMcp
+      ? (provider.mcpProvider ?? provider.keyVocabulary)
+      : isSession
+        ? (provider.sessionProvider ?? provider.keyVocabulary)
+        : provider?.keyVocabulary;
+    const label = isMcp
+      ? t("reconnect", { provider: provider.label })
+      : isSession
+        ? t("checkAccount", { provider: provider.label })
+        : t("keys");
     return (
-      <a className="btn" href={href("keys", { focus: isMcp ? (provider.mcpProvider ?? provider.keyVocabulary) : provider?.keyVocabulary })}>
-        <Icon name="key" size={14} /> {isMcp ? t("reconnect", { provider: provider.label }) : t("keys")}
+      <a className="btn" href={href("keys", { focus })}>
+        <Icon name="key" size={14} /> {label}
       </a>
     );
   }

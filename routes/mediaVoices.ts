@@ -25,7 +25,7 @@ export function registerMediaVoiceRoutes(app: Express, ctxRaw: RouteRuntimeConte
       const adapter = deps.registry.listAdapters().find((candidate) => candidate.id === provider);
       const list = adapter?.listVoices?.bind(adapter);
       if (!adapter || !list) throw new MediaJobError("MEDIA_VOICES_UNSUPPORTED", provider + " has no voice list", { status: 404, category: "not-found" });
-      const credential = (await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env, deps.mcpConnectionManager)).resolve(adapter);
+      const credential = (await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env, deps.mcpConnectionManager, deps.sessionRuntime?.snapshot())).resolve(adapter);
       if (!credentialReady(credential) || !credential.apiKey) throw new MediaJobError("MEDIA_KEY_MISSING", "Save a key for " + adapter.label + " to list its voices", { category: "auth" });
       const actx: MediaAdapterContext = {
         apiKey: credential.apiKey,
