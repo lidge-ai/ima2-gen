@@ -13,6 +13,7 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   m4a: "audio/mp4",
   ogg: "audio/ogg",
   flac: "audio/flac",
+  glb: "model/gltf-binary",
 };
 
 const EXT_BY_MIME: Readonly<Record<string, string>> = {
@@ -34,6 +35,7 @@ const EXT_BY_MIME: Readonly<Record<string, string>> = {
   "audio/x-m4a": "m4a",
   "audio/ogg": "ogg",
   "audio/flac": "flac",
+  "model/gltf-binary": "glb",
 };
 
 export function baseMime(mime: string | null | undefined): string {
@@ -52,6 +54,7 @@ export function extFromMime(mime: string | null | undefined): string | undefined
 /** Recognizes common media containers from their first bytes, for outputs served as octet-stream. */
 export function sniffMime(bytes: Uint8Array): string | undefined {
   const ascii = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
+  if (bytes.length >= 4 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46) return "model/gltf-binary";
   if (bytes.length < 12) return undefined;
   if (bytes[0] === 0x89 && ascii(1, 4) === "PNG") return "image/png";
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";

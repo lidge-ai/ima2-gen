@@ -16,6 +16,8 @@ const configDir = await mkdtemp(join(tmpdir(), "ima2-mcp-bridge-config-"));
 process.env.IMA2_CONFIG_DIR = configDir;
 
 const { config } = await import("../config.ts");
+const { default: sharp } = await import("sharp");
+const { higgsfieldAdapter } = await import("../lib/mcp/adapters/higgsfield.ts");
 const { clearModelsCatalogCache } = await import("../lib/mcp/modelsCatalog.ts");
 const { BUILTIN_MEDIA_ADAPTERS } = await import("../lib/providers/media/adapters.ts");
 const { buildMediaCatalog } = await import("../lib/providers/media/catalog.ts");
@@ -23,7 +25,9 @@ const { MediaKeySnapshot, mediaKeyVocabularies } = await import("../lib/provider
 const { estimateMediaJob } = await import("../lib/providers/media/estimate.ts");
 const { createRunwayMcpAdapter } = await import("../lib/providers/media/mcp/runway.ts");
 const { createHiggsfieldMcpAdapter } = await import("../lib/providers/media/mcp/higgsfield.ts");
-const { normalizeMcpMediaError, validateOutputUrl } = await import("../lib/providers/media/mcp/shared.ts");
+const { normalizeMcpMediaError, toMcpPollState, validateOutputUrl } = await import("../lib/providers/media/mcp/shared.ts");
+const { parseHiggsfieldMediaRef } = await import("../lib/providers/media/mcp/uploads.ts");
+const { extFromMime, mimeFromName, sniffMime } = await import("../lib/providers/media/mime.ts");
 const { MediaRegistry, selectMediaRoute } = await import("../lib/providers/media/registry.ts");
 const { loadVendorLogos } = await import("../lib/providers/media/vendorAssets.ts");
 const { mediaRunnerDeps, registerMediaRoutes } = await import("../routes/media.ts");
@@ -428,4 +432,120 @@ test("normalizeMcpMediaError maps every error category cleanly", () => {
   assert.equal(normalizeMcpMediaError(new Error("MCP_PARAMETER_INVALID:x:y"), "TEST_MCP").category, "invalid-request");
   assert.equal(normalizeMcpMediaError(new TypeError("fetch failed"), "TEST_MCP").category, "upstream");
   assert.equal(normalizeMcpMediaError(undefined, "TEST_MCP").category, "unknown");
+});
+
+test("mime helpers detect glTF binary (.glb) and audio URLs parse through poll state", async () => {
+  assert.equal(mimeFromName("mesh.glb"), "model/gltf-binary");
+  assert.equal(extFromMime("model/gltf-binary"), "glb");
+  assert.equal(sniffMime(new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0])), "model/gltf-binary");
+
+  const poll = higgsfieldAdapter.parsePoll({
+    structuredContent: { generation: { status: "completed" } },
+    content: [{ type: "text", text: "Audio ready: https://cdn.example.com/out/track.mp3" }],
+  });
+  assert.deepEqual(poll.outputUrls, ["https://cdn.example.com/out/track.mp3"]);
+  const state = await toMcpPollState(poll, "audio", "HIGGSFIELD_MCP", allowPublicHttps);
+  assert.equal(state.status, "succeeded");
+  if (state.status === "succeeded") {
+    assert.deepEqual(state.outputs, [{ kind: "audio", url: "https://cdn.example.com/out/track.mp3", mimeType: "audio/mpeg" }]);
+  }
+});
+
+test("runway-mcp upscalers forward upscale_image options with CLI coercion and upscale_video", async () => {
+  const runway = createRunwayMcpAdapter({ assertTarget: allowPublicHttps });
+  const { manager, calls } = fakeMcpManager({
+    states: { runway: "connected" },
+    handler: () => ({ structuredContent: { taskId: "44444444-4444-4444-8444-444444444444" } }),
+  });
+  const ctx: MediaAdapterContext = { apiKey: "", fetch: unusedFetch, mcpConnectionManager: manager };
+
+  await runway.submit(ctx, {
+    model: "runway/upscale-image", task: "image-upscale",
+    inputs: [{ role: "source-image", url: "https://cdn.runwayml.com/datasets/in.png", mimeType: "image/png" }],
+    vendorOptions: { scaleFactor: "4", flavor: "sublime", sharpen: "25", smartGrain: "15", ultraDetail: "40" },
+  });
+  assert.equal(calls[0]!.name, "upscale_image");
+  assert.deepEqual(calls[0]!.args.image, { url: "https://cdn.runwayml.com/datasets/in.png" });
+  assert.equal(calls[0]!.args.scaleFactor, 4);
+  assert.equal(calls[0]!.args.flavor, "sublime");
+  assert.equal(calls[0]!.args.sharpen, 25);
+
+  await runway.submit(ctx, {
+    model: "runway/upscale-video", task: "video-upscale",
+    inputs: [{ role: "source-video", url: "https://cdn.runwayml.com/datasets/in.mp4", mimeType: "video/mp4" }],
+  });
+  assert.equal(calls[1]!.name, "upscale_video");
+  assert.deepEqual(calls[1]!.args.video, { url: "https://cdn.runwayml.com/datasets/in.mp4" });
+});
+
+test("higgsfield-mcp probes image dimensions, runs upscalers, native models, and rich options", async () => {
+  const hf = createHiggsfieldMcpAdapter({ assertTarget: allowPublicHttps });
+  const pngBytes = await sharp({ create: { width: 64, height: 32, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } } }).png().toBuffer();
+  const fetchImpl = (async () => new Response("", { status: 200 })) as typeof fetch;
+  const { manager, calls } = fakeMcpManager({
+    states: { higgsfield: "connected" },
+    handler: ({ name }) => {
+      if (name === "media_upload") return { structuredContent: { uploads: [{ upload_url: "https://storage.higgsfield.ai/put/1", media_id: "hf-dim-1" }] } };
+      if (name === "media_confirm") return { structuredContent: { results: [{ media_id: "hf-dim-1" }] } };
+      return { structuredContent: { results: [{ id: "55555555-5555-4555-8555-555555555555" }] } };
+    },
+  });
+  const ctx: MediaAdapterContext = { apiKey: "", fetch: fetchImpl, mcpConnectionManager: manager };
+
+  const uploaded = await hf.uploadInput!(ctx, { role: "source-image", bytes: new Uint8Array(pngBytes), mimeType: "image/png" });
+  assert.equal(uploaded.url, "higgsfield-media://hf-dim-1?w=64&h=32");
+  assert.deepEqual(parseHiggsfieldMediaRef(uploaded.url), { mediaId: "hf-dim-1", width: 64, height: 32 });
+
+  await hf.submit(ctx, {
+    model: "higgsfield/upscale-image", task: "image-upscale", resolution: "4k",
+    inputs: [{ role: "source-image", url: uploaded.url, mimeType: "image/png" }],
+  });
+  const upImg = calls.find((c) => c.name === "upscale_image")!;
+  assert.deepEqual(upImg.args.params, { provider: "bytedance", image_id: "hf-dim-1", width: 64, height: 32, resolution: "4k" });
+
+  await hf.submit(ctx, {
+    model: "higgsfield/upscale-video", task: "video-upscale", resolution: "2160p", aspectRatio: "16:9",
+    inputs: [{ role: "source-video", url: "higgsfield-media://hf-vid-1?w=1280&h=720&d=5", mimeType: "video/mp4" }],
+  });
+  const upTopaz = calls.filter((c) => c.name === "upscale_video")[0]!;
+  assert.deepEqual(upTopaz.args.params, { provider: "topaz", video_id: "hf-vid-1", aspect_ratio: "16:9", resolution: "2160p" });
+
+  await hf.submit(ctx, {
+    model: "higgsfield/upscale-video", task: "video-upscale", resolution: "4k",
+    inputs: [{ role: "source-video", url: "higgsfield-media://hf-vid-1?w=1280&h=720&d=5", mimeType: "video/mp4" }],
+    vendorOptions: { provider: "bytedance", fps: "60", preset: "aigc" },
+  });
+  const upBd = calls.filter((c) => c.name === "upscale_video")[1]!;
+  assert.deepEqual(upBd.args.params, { provider: "bytedance", video_id: "hf-vid-1", width: 1280, height: 720, fps: 60, resolution: "4k", preset: "aigc" });
+
+  await hf.submit(ctx, {
+    model: "higgsfield/soul-cast", task: "text-to-image", prompt: "hero portrait", seed: 42,
+    vendorOptions: { budget: "120", use_unlim: "false" }, inputs: [],
+  });
+  const castParams = calls.filter((c) => c.name === "generate_image").at(-1)!.args.params as Record<string, unknown>;
+  assert.equal(castParams.model, "soul_cast");
+  assert.equal(castParams.budget, 120);
+  assert.equal(castParams.use_unlim, false);
+  assert.equal(castParams.seed, 42);
+
+  await hf.submit(ctx, {
+    model: "higgsfield/preset", task: "image-to-video", prompt: "zoom",
+    inputs: [{ role: "source-image", url: "higgsfield-media://hf-p-1", mimeType: "image/png" }],
+    vendorOptions: { preset_id: "preset-abc" },
+  });
+  const presetParams = calls.filter((c) => c.name === "generate_video").at(-1)!.args.params as Record<string, unknown>;
+  assert.equal(presetParams.model, "higgsfield_preset");
+  assert.equal(presetParams.preset_id, "preset-abc");
+  assert.deepEqual(presetParams.medias, [{ value: "hf-p-1", role: "image" }]);
+
+  await hf.submit(ctx, {
+    model: "higgsfield/cinematic-studio-video-v2", task: "text-to-video", prompt: "chase", audio: false,
+    vendorOptions: { genre: "action", mode: "pro", speedramp: "slowmo", multi_shots: "true", multi_shot_mode: "auto", cfg_scale: "0.7" },
+    inputs: [],
+  });
+  const v2Params = calls.filter((c) => c.name === "generate_video").at(-1)!.args.params as Record<string, unknown>;
+  assert.equal(v2Params.sound, "off");
+  assert.equal(v2Params.speedramp, "slowmo");
+  assert.equal(v2Params.multi_shots, true);
+  assert.equal(v2Params.cfg_scale, 0.7);
 });

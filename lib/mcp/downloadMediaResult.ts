@@ -50,9 +50,28 @@ function isRetryableDownloadError(error: unknown): boolean {
   return true;
 }
 
+export type DownloadMediaKind = "image" | "video" | "audio" | "3d";
+
+function defaultMaxBytes(kind: DownloadMediaKind): number {
+  if (kind === "video") return 800 * 1024 * 1024;
+  if (kind === "3d") return 200 * 1024 * 1024;
+  if (kind === "audio") return 100 * 1024 * 1024;
+  return 40 * 1024 * 1024;
+}
+
+function isExpectedContentType(kind: DownloadMediaKind, contentType: string, pathname: string): boolean {
+  if (kind === "video") return /^(video\/|application\/octet-stream)/i.test(contentType);
+  if (kind === "audio") return /^(audio\/|application\/octet-stream)/i.test(contentType);
+  if (kind === "3d") {
+    return /^(model\/gltf-binary|model\/|application\/octet-stream|binary\/octet-stream)/i.test(contentType)
+      || (contentType.trim() === "" && /\.glb$/i.test(pathname));
+  }
+  return /^image\//i.test(contentType);
+}
+
 export async function downloadMediaResult(
   rawUrl: string,
-  options: { kind: "image" | "video"; maxBytes?: number; timeoutMs?: number; attempts?: number; baseDelayMs?: number; v4Fallback?: boolean },
+  options: { kind: DownloadMediaKind; maxBytes?: number; timeoutMs?: number; attempts?: number; baseDelayMs?: number; v4Fallback?: boolean },
 ): Promise<DownloadedMedia> {
   const attempts = Math.max(1, options.attempts ?? 1);
   const baseDelayMs = options.baseDelayMs ?? 4_000;
@@ -72,9 +91,9 @@ export async function downloadMediaResult(
 
 async function downloadMediaResultOnce(
   rawUrl: string,
-  options: { kind: "image" | "video"; maxBytes?: number; timeoutMs?: number; v4Fallback?: boolean },
+  options: { kind: DownloadMediaKind; maxBytes?: number; timeoutMs?: number; v4Fallback?: boolean },
 ): Promise<DownloadedMedia> {
-  const maxBytes = options.maxBytes ?? (options.kind === "video" ? 800 * 1024 * 1024 : 40 * 1024 * 1024);
+  const maxBytes = options.maxBytes ?? defaultMaxBytes(options.kind);
   let url = new URL(rawUrl);
   let response: PinnedHttpResponse | undefined;
   try {
@@ -93,8 +112,9 @@ async function downloadMediaResultOnce(
       throw new Error(`MCP_DOWNLOAD_FAILED:${response?.status ?? "no-response"}`);
     }
     const contentType = response.headers.get("content-type") ?? "";
-    const expected = options.kind === "video" ? /^(video\/|application\/octet-stream)/ : /^image\//;
-    if (!expected.test(contentType)) throw new Error(`MCP_RESULT_TYPE_MISMATCH:${contentType}`);
+    if (!isExpectedContentType(options.kind, contentType, url.pathname)) {
+      throw new Error(`MCP_RESULT_TYPE_MISMATCH:${contentType}`);
+    }
     if (Number(response.headers.get("content-length")) > maxBytes) throw new Error("MCP_DOWNLOAD_TOO_LARGE");
     return await writeMediaResult(response, url, contentType, maxBytes);
   } finally { response?.cancel(); }

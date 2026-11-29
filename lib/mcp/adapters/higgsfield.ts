@@ -90,6 +90,8 @@ const FORWARDED_PARAM_KEYS = new Set([
   "multi_shot_mode",
   "width",
   "height",
+  "budget",
+  "speedramp",
 ]);
 
 /** Video-reference capable model families (e.g. seedance, magi, kling) or
@@ -206,7 +208,7 @@ function parsePoll(result: Record<string, unknown>): MediaTaskPoll {
   if (outputUrls.length === 0 && status === "succeeded") {
     const text = collectResultText(result);
     for (const url of extractHttpsUrls(text)) {
-      if (/\.(png|jpe?g|webp|mp4|mov|webm)(\?|$)/i.test(url) || /higgsfield|fnf/i.test(url)) {
+      if (/\.(png|jpe?g|webp|mp4|mov|webm|mp3|wav|m4a|ogg|flac|glb)(\?|$)/i.test(url) || /higgsfield|fnf/i.test(url)) {
         outputUrls.push(url);
       }
     }

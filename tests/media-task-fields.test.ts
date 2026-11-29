@@ -5,7 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type {
-  MediaAdapterContext, MediaModelSpec, MediaProviderAdapter, MediaSubmitRequest, MediaTask, MediaTaskFieldName, MediaTaskFields,
+  MediaAdapterContext, MediaMcpConnectionManager, MediaModelSpec, MediaProviderAdapter, MediaSubmitRequest,
+  MediaTask, MediaTaskFieldName, MediaTaskFields,
 } from "../lib/providers/media/contract.ts";
 import { BUILTIN_MEDIA_ADAPTERS } from "../lib/providers/media/adapters.ts";
 import { MediaRegistry } from "../lib/providers/media/registry.ts";
@@ -40,9 +41,27 @@ function request(spec: MediaModelSpec, task: MediaTask, fields: readonly MediaTa
 async function reaches(adapter: MediaProviderAdapter, body: MediaSubmitRequest): Promise<boolean> {
   let calls = 0;
   const fetchImpl = (async () => { calls += 1; return new Response("{}", { status: 200, headers: { "content-type": "application/json" } }); }) as typeof fetch;
+  const mcpConnectionManager: MediaMcpConnectionManager = {
+    status: (provider) => ({ provider, state: "connected" }),
+    callTool: async () => { calls += 1; return {}; },
+  };
   const extra = Object.fromEntries((adapter.credential.extraFields ?? []).filter((f) => f.required).map((f) => [f.name, "extra-value"]));
-  const ctx: MediaAdapterContext = { apiKey: "test-key-0123456789", extra, fetch: fetchImpl };
-  await adapter.submit(ctx, body).catch(() => undefined);
+  const ctx: MediaAdapterContext = {
+    apiKey: "test-key-0123456789", extra, fetch: fetchImpl,
+    ...(adapter.route === "mcp" ? { mcpConnectionManager } : {}),
+  };
+  const shaped = adapter.route === "mcp"
+    ? {
+      ...body,
+      inputs: body.inputs.map((input) => ({
+        ...input,
+        url: adapter.credential.mcpProvider === "higgsfield"
+          ? "higgsfield-media://00000000-0000-4000-8000-000000000001?w=1280&h=720&d=5"
+          : (input.url ?? "").replace("example.test", "93.184.216.34"),
+      })),
+    }
+    : body;
+  await adapter.submit(ctx, shaped).catch(() => undefined);
   return calls > 0;
 }
 
