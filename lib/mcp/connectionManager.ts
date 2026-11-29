@@ -2,20 +2,39 @@ import { randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
-import { listProviders, resolveProviderEndpoint } from "./providerRegistry.js";
+import { listProviders, resolveProviderDescriptor, type CustomMcpProviderConfig, type McpProviderDescriptor } from "./providerRegistry.js";
 import { createServerOAuthProvider, type ServerOAuthProvider } from "./oauthProvider.js";
 import { tombstoneTokenRecord } from "./tokenStore.js";
-import { addCandidate, inspectRestore, isTerminalTransportError, markSessionInvalid, publicStatus, removeCandidate, runBounded, sameConnection } from "./connectionRuntime.js";
-import type { McpConnectionIdentity, McpConnectionManagerOptions, PendingAuth, ProviderSession } from "./connectionRuntime.js";
+import {
+  addCandidate,
+  createCustomMcpNoRedirectFetch,
+  createDirectCustomTransport,
+  inspectRestore,
+  isOAuthDescriptor,
+  isTerminalTransportError,
+  markSessionInvalid,
+  publicStatus,
+  removeCandidate,
+  runBounded,
+  sameConnection,
+  validateCustomMcpConnectTarget,
+} from "./connectionRuntime.js";
+import type {
+  McpConnectionIdentity,
+  McpConnectionManagerOptions,
+  McpTransport,
+  PendingAuth,
+  ProviderSession,
+} from "./connectionRuntime.js";
 import type { McpConnectionStatus, McpToolListing } from "./types.js";
 
 function connectClient(
   client: Client,
-  transport: StreamableHTTPClientTransport,
+  transport: McpTransport,
   requestOptions?: { signal?: AbortSignal; timeout?: number; maxTotalTimeout?: number },
 ): Promise<void> {
   const connect = client.connect.bind(client) as (
-    nextTransport: StreamableHTTPClientTransport,
+    nextTransport: McpTransport,
     options?: { signal?: AbortSignal; timeout?: number; maxTotalTimeout?: number },
   ) => Promise<void>;
   return requestOptions ? connect(transport, requestOptions) : connect(transport);
@@ -28,7 +47,7 @@ export class McpConnectionManager {
   private readonly pendingAuth = new Map<string, PendingAuth>();
   private readonly activeCallbacks = new Map<string, PendingAuth>();
   private readonly generations = new Map<string, number>();
-  private readonly candidates = new Map<string, Set<StreamableHTTPClientTransport>>();
+  private readonly candidates = new Map<string, Set<McpTransport>>();
   private readonly connectFlights = new Map<string, { generation: number; promise: Promise<McpConnectionStatus> }>();
   private readonly resetFlights = new Map<string, Promise<void>>();
   private readonly refreshFlights = new Map<string, Promise<McpConnectionStatus>>();
@@ -40,9 +59,16 @@ export class McpConnectionManager {
    *  success, explicit connect/OAuth callback, disconnect, or reset (010-B). */
   private readonly reconnectBudget = new Map<string, number>();
   private readonly restoreControllers = new Map<string, { generation: number; controller: AbortController }>();
+  private customProvidersOverride: readonly CustomMcpProviderConfig[] | undefined;
   private epoch = 0;
   private shuttingDown = false;
   constructor(private readonly options: McpConnectionManagerOptions) {}
+  setCustomProviders(providers: readonly CustomMcpProviderConfig[]): void {
+    this.customProvidersOverride = [...providers];
+  }
+  private customProviders(): readonly CustomMcpProviderConfig[] {
+    return this.customProvidersOverride ?? this.options.getCustomProviders?.() ?? [];
+  }
   private now(): number { return this.options.now?.() ?? Date.now(); }
   private generation(provider: string): number { return this.generations.get(provider) ?? 0; }
   private bumpGeneration(provider: string): number {
@@ -58,8 +84,8 @@ export class McpConnectionManager {
     if (this.options.clientFactory) return this.options.clientFactory();
     return new Client({ name: "ima2-gen", version: "2.x" }, { capabilities: {} });
   }
-  private knownProvider(provider: string): { enabled: boolean } {
-    const descriptor = listProviders(this.options.enabledProviders).find((entry) => entry.id === provider);
+  private knownProvider(provider: string): McpProviderDescriptor {
+    const descriptor = listProviders(this.options.enabledProviders, this.customProviders()).find((entry) => entry.id === provider);
     if (!descriptor) throw new Error(`MCP_PROVIDER_UNKNOWN:${provider}`);
     return descriptor;
   }
@@ -108,7 +134,10 @@ export class McpConnectionManager {
   }
   async connect(provider: string): Promise<McpConnectionStatus> {
     if (this.shuttingDown) throw new Error("MCP_SHUTTING_DOWN");
-    const endpoint = resolveProviderEndpoint(provider, this.options.enabledProviders);
+    const descriptor = resolveProviderDescriptor(provider, this.options.enabledProviders, this.customProviders());
+    if (descriptor.custom && descriptor.transport === "http") {
+      await validateCustomMcpConnectTarget(descriptor, this.options.dnsLookup);
+    }
     this.reconnectBudget.delete(provider); // explicit user path: fresh budget (010-B)
     const restore = this.restoreControllers.get(provider);
     if (restore) {
@@ -127,11 +156,11 @@ export class McpConnectionManager {
     const callback = this.callbackFlights.get(provider);
     if (callback?.generation === this.generation(provider)) return callback.promise;
     if (callback) this.callbackFlights.delete(provider);
-    return this.connectAtGeneration(provider, endpoint, this.generation(provider));
+    return this.connectAtGeneration(provider, descriptor, this.generation(provider));
   }
   private connectAtGeneration(
     provider: string,
-    endpoint: string,
+    descriptor: McpProviderDescriptor,
     generation: number,
     requestOptions?: { signal?: AbortSignal; timeout?: number; maxTotalTimeout?: number },
   ): Promise<McpConnectionStatus> {
@@ -140,16 +169,48 @@ export class McpConnectionManager {
     if (session?.state === "connected") return Promise.resolve(this.status(provider));
     const current = this.connectFlights.get(provider);
     if (current?.generation === generation) return current.promise;
-    const promise = this.performConnect(provider, endpoint, generation, requestOptions);
+    const promise = this.performConnect(provider, descriptor, generation, requestOptions);
     this.connectFlights.set(provider, { generation, promise });
     void promise.finally(() => {
       if (this.connectFlights.get(provider)?.promise === promise) this.connectFlights.delete(provider);
     }).catch(() => undefined);
     return promise;
   }
+  private buildConnectTransport(
+    provider: string,
+    descriptor: McpProviderDescriptor,
+    generation: number,
+  ): { transport: McpTransport; authProvider?: ServerOAuthProvider; oauthState?: string } {
+    if (isOAuthDescriptor(descriptor)) {
+      const oauthState = randomBytes(24).toString("base64url");
+      const authProvider = createServerOAuthProvider({
+        provider,
+        tokenDir: this.options.tokenDir,
+        origin: this.options.getOrigin(),
+        endpoint: descriptor.endpoint,
+        oauthState,
+        isCurrent: () => this.isCurrent(provider, generation),
+      });
+      const transport = descriptor.custom && descriptor.customConfig
+        ? (this.options.customTransportFactory
+          ? this.options.customTransportFactory(descriptor.customConfig, authProvider)
+          : new StreamableHTTPClientTransport(new URL(descriptor.endpoint), {
+            authProvider,
+            fetch: createCustomMcpNoRedirectFetch(this.options.fetch),
+            requestInit: { redirect: "manual" },
+          }))
+        : this.makeTransport(descriptor.endpoint, authProvider);
+      return { transport, authProvider, oauthState };
+    }
+    const cfg = descriptor.customConfig!;
+    const transport = this.options.customTransportFactory
+      ? this.options.customTransportFactory(cfg)
+      : createDirectCustomTransport(cfg, this.options.env, this.options.fetch);
+    return { transport };
+  }
   private async performConnect(
     provider: string,
-    endpoint: string,
+    descriptor: McpProviderDescriptor,
     generation: number,
     requestOptions?: { signal?: AbortSignal; timeout?: number; maxTotalTimeout?: number },
   ): Promise<McpConnectionStatus> {
@@ -157,16 +218,17 @@ export class McpConnectionManager {
     session.state = "connecting";
     session.authorizationUrl = undefined;
     session.detail = undefined;
-    const oauthState = randomBytes(24).toString("base64url");
-    const authProvider = createServerOAuthProvider({
-      provider,
-      tokenDir: this.options.tokenDir,
-      origin: this.options.getOrigin(),
-      endpoint,
-      oauthState,
-      isCurrent: () => this.isCurrent(provider, generation),
-    });
-    const transport = this.makeTransport(endpoint, authProvider);
+    if (descriptor.custom && descriptor.transport === "http") {
+      try {
+        await validateCustomMcpConnectTarget(descriptor, this.options.dnsLookup);
+      } catch {
+        if (!this.isCurrent(provider, generation)) return this.status(provider);
+        session.state = "error";
+        session.detail = "MCP_CONNECT_FAILED";
+        return this.status(provider);
+      }
+    }
+    const { transport, authProvider, oauthState } = this.buildConnectTransport(provider, descriptor, generation);
     const client = this.makeClient();
     const identity = { generation, epoch: ++this.epoch };
     client.onerror = (error) => this.handleRuntimeError(provider, identity, error);
@@ -189,8 +251,8 @@ export class McpConnectionManager {
       return this.status(provider);
     } catch (error) {
       if (!this.isCurrent(provider, generation)) return this.closeStale(provider, transport);
-      if (error instanceof UnauthorizedError || /unauthorized/i.test(String((error as Error)?.message))) {
-        const retained = await this.replacePending(provider, oauthState, generation, transport);
+      if (authProvider && oauthState && (error instanceof UnauthorizedError || /unauthorized/i.test(String((error as Error)?.message)))) {
+        const retained = await this.replacePending(provider, oauthState, generation, transport as StreamableHTTPClientTransport);
         if (!retained || !this.isCurrent(provider, generation)) return this.closeStale(provider, transport);
         session.state = "auth_required";
         session.authorizationUrl = authProvider.lastAuthorizationUrl ?? undefined;
@@ -233,7 +295,7 @@ export class McpConnectionManager {
     // Node 22's test runner resolves the loop while tests await it (260719).
     this.reconnectTimers.set(provider, timer);
   }
-  private async closeStale(provider: string, transport: StreamableHTTPClientTransport): Promise<McpConnectionStatus> {
+  private async closeStale(provider: string, transport: McpTransport): Promise<McpConnectionStatus> {
     removeCandidate(this.candidates, provider, transport);
     await transport.close().catch(() => undefined);
     return this.status(provider);
@@ -307,8 +369,8 @@ export class McpConnectionManager {
       }
       removeCandidate(this.candidates, pending.provider, pending.transport);
       this.sessions.set(pending.provider, { state: "disconnected" });
-      const endpoint = resolveProviderEndpoint(pending.provider, this.options.enabledProviders);
-      return this.connectAtGeneration(pending.provider, endpoint, pending.generation);
+      const descriptor = resolveProviderDescriptor(pending.provider, this.options.enabledProviders, this.customProviders());
+      return this.connectAtGeneration(pending.provider, descriptor, pending.generation);
     } catch (error) {
       await pending.transport.close().catch(() => undefined);
       removeCandidate(this.candidates, pending.provider, pending.transport);
@@ -321,7 +383,7 @@ export class McpConnectionManager {
   }
 
   private async closeProviderWork(provider: string): Promise<void> {
-    const transports = new Set<StreamableHTTPClientTransport>(this.candidates.get(provider) ?? []);
+    const transports = new Set<McpTransport>(this.candidates.get(provider) ?? []);
     const session = this.sessions.get(provider);
     if (session?.transport) transports.add(session.transport);
     for (const [state, pending] of this.pendingAuth) {
@@ -354,7 +416,7 @@ export class McpConnectionManager {
   }
   reset(provider: string): Promise<void> {
     if (this.shuttingDown) return Promise.reject(new Error("MCP_SHUTTING_DOWN"));
-    resolveProviderEndpoint(provider, this.options.enabledProviders);
+    resolveProviderDescriptor(provider, this.options.enabledProviders, this.customProviders());
     const disconnect = this.disconnectFlights.get(provider);
     if (disconnect || this.disconnectIntents.has(provider)) return disconnect?.then(() => undefined) ?? Promise.resolve();
     const existing = this.resetFlights.get(provider);
@@ -371,7 +433,7 @@ export class McpConnectionManager {
   }
   refresh(provider: string): Promise<McpConnectionStatus> {
     if (this.shuttingDown) return Promise.reject(new Error("MCP_SHUTTING_DOWN"));
-    const endpoint = resolveProviderEndpoint(provider, this.options.enabledProviders);
+    const descriptor = resolveProviderDescriptor(provider, this.options.enabledProviders, this.customProviders());
     const disconnect = this.disconnectFlights.get(provider);
     if (disconnect || this.disconnectIntents.has(provider)) return disconnect ?? Promise.resolve(publicStatus(provider));
     const reset = this.resetFlights.get(provider);
@@ -380,7 +442,7 @@ export class McpConnectionManager {
     if (existing) return existing;
     const generation = this.bumpGeneration(provider);
     this.markDisconnected(provider);
-    const promise = this.performRefresh(provider, endpoint, generation);
+    const promise = this.performRefresh(provider, descriptor, generation);
     this.refreshFlights.set(provider, promise);
     void promise.finally(() => {
       if (this.refreshFlights.get(provider) === promise) this.refreshFlights.delete(provider);
@@ -388,21 +450,21 @@ export class McpConnectionManager {
     return promise;
   }
 
-  private async performRefresh(provider: string, endpoint: string, generation: number): Promise<McpConnectionStatus> {
+  private async performRefresh(provider: string, descriptor: McpProviderDescriptor, generation: number): Promise<McpConnectionStatus> {
     await this.closeProviderWork(provider);
     if (!this.isCurrent(provider, generation)) return this.status(provider);
-    return this.connectAtGeneration(provider, endpoint, generation);
+    return this.connectAtGeneration(provider, descriptor, generation);
   }
   disconnect(provider: string): Promise<McpConnectionStatus> {
     if (this.shuttingDown) return Promise.reject(new Error("MCP_SHUTTING_DOWN"));
-    const endpoint = resolveProviderEndpoint(provider, this.options.enabledProviders);
+    const descriptor = resolveProviderDescriptor(provider, this.options.enabledProviders, this.customProviders());
     const existing = this.disconnectFlights.get(provider);
     if (existing) return existing;
     this.disconnectIntents.add(provider);
     this.reconnectBudget.delete(provider); // intentional teardown: fresh budget (010-B)
     this.bumpGeneration(provider);
     this.markDisconnected(provider);
-    const promise = this.performDisconnect(provider, endpoint);
+    const promise = this.performDisconnect(provider, descriptor);
     this.disconnectFlights.set(provider, promise);
     void promise.finally(() => {
       if (this.disconnectFlights.get(provider) === promise) this.disconnectFlights.delete(provider);
@@ -411,15 +473,18 @@ export class McpConnectionManager {
     return promise;
   }
 
-  private async performDisconnect(provider: string, endpoint: string): Promise<McpConnectionStatus> {
+  private async performDisconnect(provider: string, descriptor: McpProviderDescriptor): Promise<McpConnectionStatus> {
     let storeError: unknown;
-    try {
-      tombstoneTokenRecord(this.options.tokenDir, provider, {
-        provider,
-        endpoint,
-        redirectOrigin: this.options.getOrigin(),
-      });
-    } catch (error) { storeError = error; }
+    // B7: only OAuth providers have token records; non-OAuth (stdio/bearer/none) skip tombstoning.
+    if (isOAuthDescriptor(descriptor)) {
+      try {
+        tombstoneTokenRecord(this.options.tokenDir, provider, {
+          provider,
+          endpoint: descriptor.endpoint,
+          redirectOrigin: this.options.getOrigin(),
+        });
+      } catch (error) { storeError = error; }
+    }
     await this.closeProviderWork(provider);
     if (storeError) throw storeError;
     return this.status(provider);
@@ -427,9 +492,12 @@ export class McpConnectionManager {
 
   async restoreStoredConnections(): Promise<void> {
     if (this.shuttingDown) return;
-    await runBounded(this.options.enabledProviders, 2, async (provider) => {
-      const endpoint = resolveProviderEndpoint(provider, this.options.enabledProviders);
-      const inspection = inspectRestore(this.options.tokenDir, provider, endpoint, this.options.getOrigin());
+    const oauthDescriptors = listProviders(this.options.enabledProviders, this.customProviders())
+      .filter((entry) => entry.enabled && isOAuthDescriptor(entry));
+    await runBounded(oauthDescriptors, 2, async (descriptor) => {
+      const provider = descriptor.id;
+      const resolved = resolveProviderDescriptor(provider, this.options.enabledProviders, this.customProviders());
+      const inspection = inspectRestore(this.options.tokenDir, provider, resolved.endpoint, this.options.getOrigin());
       if (inspection.state === "binding-mismatch") {
         const session = this.mutableSession(provider);
         session.state = "auth_required";
@@ -451,7 +519,7 @@ export class McpConnectionManager {
       }, timeout);
       // No unref: cleared on success (~below) and aborted on shutdown (260719).
       try {
-        await this.connectAtGeneration(provider, endpoint, generation, {
+        await this.connectAtGeneration(provider, resolved, generation, {
           signal: controller.signal,
           timeout,
           maxTotalTimeout: timeout,
@@ -484,8 +552,13 @@ export class McpConnectionManager {
     this.restoreControllers.clear();
     for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
     this.reconnectTimers.clear();
-    const providers = listProviders(this.options.enabledProviders).filter((entry) => entry.enabled).map((entry) => entry.id);
-    const closing = Promise.all(providers.map(async (provider) => {
+    // B7: close every active session & candidate (including stdio child processes and removed custom providers).
+    const providers = new Set<string>([
+      ...listProviders(this.options.enabledProviders, this.customProviders()).filter((entry) => entry.enabled).map((entry) => entry.id),
+      ...this.sessions.keys(),
+      ...this.candidates.keys(),
+    ]);
+    const closing = Promise.all([...providers].map(async (provider) => {
       this.bumpGeneration(provider);
       this.markDisconnected(provider);
       await this.closeProviderWork(provider);

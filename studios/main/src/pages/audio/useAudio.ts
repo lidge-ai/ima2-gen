@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StudioApiError, type Catalog, type CatalogModel, type MediaVoice } from "@ima2/studio-kit";
+import { StudioApiError, type Catalog, type CatalogModel, type MediaRoutingPolicy, type MediaVoice } from "@ima2/studio-kit";
 import { useStudio, useStudioApi } from "../../studio/context.tsx";
 import { spendBlock } from "../../studio/spend.ts";
 import { quoteText, useServerQuote } from "../../ui/quote.ts";
@@ -18,9 +18,9 @@ function startTool(catalog: Catalog, requested: string | undefined, wanted: stri
 }
 
 /** Picks a model and resets what belongs to the previous route: its voice, length and switches. The text stays. */
-function withModel(state: AudioState, model: CatalogModel | undefined, provider = ""): AudioState {
+function withModel(state: AudioState, model: CatalogModel | undefined, provider = "", policy?: MediaRoutingPolicy): AudioState {
   const next: AudioState = { ...state, model: model?.id, provider, voice: null, switches: {} };
-  const choice = chooseToolRoute(model, next);
+  const choice = chooseToolRoute(model, next, policy);
   const route = choice.kind === "unavailable" ? undefined : choice.route;
   return { ...next, seconds: model && route ? startSeconds(lengthRange(model, route.providerId, next.tool)) : "" };
 }
@@ -37,14 +37,14 @@ export function useAudio(catalog: Catalog, requested: { tool?: string; model?: s
   const webSpend = useStudio((s) => s.webSpend);
   const [state, setState] = useState<AudioState>(() => {
     const tool = startTool(catalog, requested.model, requested.tool);
-    return withModel(emptyState(tool), defaultModel(catalog, tool, requested.model));
+    return withModel(emptyState(tool), defaultModel(catalog, tool, requested.model), "", catalog.routingPolicy);
   });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => syncAddress(state.tool, state.model), [state.tool, state.model]);
 
   const model = catalog.models.find((m) => m.id === state.model);
-  const choice = chooseToolRoute(model, state);
+  const choice = chooseToolRoute(model, state, catalog.routingPolicy);
   const route = choice.kind === "chosen" || choice.kind === "default" ? choice.route : undefined;
   const shown = route ?? (choice.kind === "needs-key" ? choice.route : undefined);
   const amount = model && shown ? priced(model, shown, state) : {};
@@ -82,9 +82,9 @@ export function useAudio(catalog: Catalog, requested: { tool?: string; model?: s
   return {
     state, model, choice, route, shown, blocked, sending, error, cost,
     canSend: !!route && !blocked && !sending && !(webSpend && quote.pending),
-    setTool: (tool: AudioTool) => setState((s) => withModel({ ...s, tool }, defaultModel(catalog, tool))),
-    pickModel: (id: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === id))),
-    pickRoute: (provider: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === s.model), provider)),
+    setTool: (tool: AudioTool) => setState((s) => withModel({ ...s, tool }, defaultModel(catalog, tool), "", catalog.routingPolicy)),
+    pickModel: (id: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === id), "", catalog.routingPolicy)),
+    pickRoute: (provider: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === s.model), provider, catalog.routingPolicy)),
     setText: (text: string) => setState((s) => ({ ...s, text })),
     setVoice: (voice: MediaVoice) => setState((s) => ({ ...s, voice })),
     setSeconds: (seconds: string) => setState((s) => ({ ...s, seconds: seconds.replace(/[^0-9.]/g, "") })),

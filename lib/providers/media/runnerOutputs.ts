@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { MediaKind, MediaOutput } from "./contract.js";
+import { assertNotCloudMetadataUrl, validateCustomOutputUrl } from "./custom/ssrf.js";
+import { CustomByokValidationError } from "./custom/types.js";
 import { MediaJobError } from "./errors.js";
 import { baseMime, extFromMime, mimeFromName, sniffMime } from "./mime.js";
 import { DEFAULT_MAX_DOWNLOAD_BYTES, type MediaRunnerDeps, type SavedMediaOutput } from "./runnerTypes.js";
@@ -11,6 +13,7 @@ import { generateImageThumbnail } from "../../imageThumb.js";
 import { invalidateHistoryIndex } from "../../historyIndex.js";
 
 const DEFAULT_EXT: Record<MediaKind, string> = { image: "png", video: "mp4", audio: "mp3" };
+const MAX_OUTPUT_REDIRECTS = 5;
 
 function downloadFailed(message: string, status = 502): MediaJobError {
   return new MediaJobError("MEDIA_DOWNLOAD_FAILED", message, { status, category: "upstream", retryable: false });
@@ -27,14 +30,56 @@ function decodeDataUrl(url: string): { buffer: Buffer; mimeType: string } {
   return { buffer, mimeType: baseMime(m[1]) };
 }
 
+async function validateOutputTarget(deps: MediaRunnerDeps, out: MediaOutput, targetUrl: string): Promise<URL> {
+  try {
+    if (out.downloadPolicy?.enforceSsrf) {
+      const checked = await validateCustomOutputUrl(targetUrl, {
+        allowPrivateNetwork: out.downloadPolicy.allowPrivateNetwork,
+        dnsLookup: deps.dnsLookup,
+      });
+      return new URL(checked);
+    }
+    return await assertNotCloudMetadataUrl(targetUrl, {
+      dnsLookup: deps.dnsLookup,
+      skipDns: Boolean(deps.fetch && !deps.dnsLookup),
+    });
+  } catch (error) {
+    if (error instanceof CustomByokValidationError) {
+      throw downloadFailed(`Output URL blocked (${error.code}): ${error.message}`);
+    }
+    throw error;
+  }
+}
+
 async function fetchOutput(deps: MediaRunnerDeps, out: MediaOutput, signal: AbortSignal): Promise<{ buffer: Buffer; mimeType: string }> {
   const url = out.url!;
   if (url.startsWith("data:")) return decodeDataUrl(url);
   if (!/^https?:\/\//i.test(url)) throw downloadFailed("Provider returned a non-http output URL");
   const limit = deps.maxDownloadBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
   const fetchImpl = deps.fetch ?? globalThis.fetch;
-  const res = await fetchImpl(url, { ...(out.downloadHeaders ? { headers: { ...out.downloadHeaders } } : {}), signal });
-  if (!res.ok) throw downloadFailed(`Output download failed with HTTP ${res.status}`);
+  let currentUrl = url;
+  let headers: Record<string, string> | undefined = out.downloadHeaders ? { ...out.downloadHeaders } : undefined;
+  let res: Response | undefined;
+  for (let hop = 0; hop <= MAX_OUTPUT_REDIRECTS; hop += 1) {
+    const parsedCurrent = await validateOutputTarget(deps, out, currentUrl);
+    res = await fetchImpl(parsedCurrent.toString(), {
+      ...(headers ? { headers } : {}),
+      redirect: "manual",
+      signal,
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location")?.trim();
+      await res.body?.cancel().catch(() => undefined);
+      if (!location) throw downloadFailed("Output download redirect missing Location header");
+      if (hop === MAX_OUTPUT_REDIRECTS) throw downloadFailed("Output download exceeded maximum redirects");
+      const next = new URL(location, parsedCurrent);
+      if (next.origin !== parsedCurrent.origin) headers = undefined;
+      currentUrl = next.toString();
+      continue;
+    }
+    break;
+  }
+  if (!res || !res.ok) throw downloadFailed(`Output download failed with HTTP ${res?.status ?? "unknown"}`);
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > limit) throw tooLarge();
   const buffer = Buffer.from(await res.arrayBuffer());

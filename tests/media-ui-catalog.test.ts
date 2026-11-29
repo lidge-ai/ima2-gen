@@ -406,3 +406,34 @@ test("a session route resolves by sign-in state and is identified as session-onl
   const mixed = model("openai/gpt-image-2", [signedIn, route("openai", { route: "direct", tasks: ["text-to-image"], hasKey: true, pricing: [price(0.03, "image")] })], { kind: "image" });
   assert.equal(isSessionOnlyModel(mixed, "text-to-image"), false);
 });
+
+test("routing policy: cheapest and subscription-first match server preferredCandidate in lockstep", () => {
+  const google = route("google-image", { route: "direct", tasks: ["text-to-image"], hasKey: true, pricing: [price(0.134, "image")] });
+  const replicate = route("replicate", { route: "aggregator", tasks: ["text-to-image"], hasKey: true, pricing: [price(0.035, "image")] });
+  const fal = route("fal", { route: "aggregator", tasks: ["text-to-image"], hasKey: true, pricing: [price(0.15, "image")] });
+  const img = model("google/nano-banana-pro", [google, replicate, fal], { kind: "image" });
+
+  assert.equal(autoRoute(img, "text-to-image", "direct-first")?.adapter, "google-image");
+  assert.equal(autoRoute(img, "text-to-image", "cheapest")?.adapter, "replicate");
+  assert.deepEqual(candidateRoutes(img, "text-to-image", "cheapest").map((r) => r.adapter), ["replicate", "google-image", "fal"]);
+  assert.equal(resolveRoute(img, { routeMode: "auto", task: "text-to-image" }, "cheapest")?.route.adapter, "replicate");
+  assert.equal(resolveRoute(img, { adapter: "google-image", routeMode: "pinned", task: "text-to-image" }, "cheapest")?.route.adapter, "google-image");
+
+  const session = route("openai-oauth", { route: "session", sessionProvider: "openai-oauth", tasks: ["text-to-image"], hasKey: true });
+  const mcp = route("runway-mcp", { route: "mcp", mcpProvider: "runway", tasks: ["text-to-image"], hasKey: true });
+  const cheap = route("atlascloud", { route: "aggregator", tasks: ["text-to-image"], hasKey: true, pricing: [price(0.004, "image")] });
+  const direct = route("openai", { route: "direct", tasks: ["text-to-image"], hasKey: true, pricing: [price(0.04, "image")] });
+  const subModel = model("openai/gpt-image-2", [cheap, direct, mcp, session], { kind: "image" });
+
+  assert.equal(autoRoute(subModel, "text-to-image", "subscription-first")?.adapter, "openai-oauth");
+  assert.equal(autoRoute(subModel, "text-to-image", "cheapest")?.adapter, "atlascloud");
+  assert.equal(autoRoute(subModel, "text-to-image", "direct-first")?.adapter, "openai");
+  assert.equal(
+    autoRoute(model("openai/gpt-image-2", [cheap, direct, mcp, { ...session, hasKey: false }], { kind: "image" }), "text-to-image", "subscription-first")?.adapter,
+    "runway-mcp",
+  );
+  assert.equal(
+    autoRoute(model("openai/gpt-image-2", [cheap, direct, { ...mcp, hasKey: false }, { ...session, hasKey: false }], { kind: "image" }), "text-to-image", "subscription-first")?.adapter,
+    "atlascloud",
+  );
+});

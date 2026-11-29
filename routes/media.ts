@@ -4,16 +4,25 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { MediaKind } from "../lib/providers/media/contract.js";
 import { buildMediaCatalog } from "../lib/providers/media/catalog.js";
-import { MediaKeySnapshot } from "../lib/providers/media/credentials.js";
+import { MediaKeySnapshot, readConfigFileSafe } from "../lib/providers/media/credentials.js";
+import { resolveMediaRegistry } from "../lib/providers/media/custom/resolve.js";
 import { MediaJobError, mediaErrorBody } from "../lib/providers/media/errors.js";
 import { storeMediaInput } from "../lib/providers/media/inputs.js";
 import { billedInputSeconds, withBilledLength } from "../lib/providers/media/inputLength.js";
-import { getMediaRegistry } from "../lib/providers/media/registry.js";
+import {
+  MEDIA_ROUTING_POLICIES,
+  getMediaRegistry,
+  loadRoutingPolicy,
+  parseMediaRoutingPolicy,
+  resolveRoutingPolicy,
+  type MediaRoutingPolicy,
+} from "../lib/providers/media/registry.js";
 import { createMediaSessionRuntime } from "../lib/providers/media/sessionRoutes.js";
 import { VENDOR_ASSET_DIR, VENDOR_ASSET_PREFIX, loadVendorLogos } from "../lib/providers/media/vendorAssets.js";
 import { launchMediaJob, prepareMediaJob, type MediaRunnerDeps } from "../lib/providers/media/runner.js";
 import { parseMediaJobBody } from "../lib/providers/media/validate.js";
 import { estimateMediaUsd } from "../lib/webAccess/spendGuard.js";
+import { updateConfigFileAtomic } from "../lib/configFileStore.js";
 import { abortJob, listJobs, listTerminalJobs } from "../lib/inflight.js";
 import { logError } from "../lib/logger.js";
 import { requireRuntimeContext, type RouteRuntimeContext, type RuntimeContext } from "../lib/runtimeContext.js";
@@ -41,6 +50,13 @@ export function mediaRunnerDeps(ctx: RuntimeContext, overrides: Partial<MediaRun
     return { ...rest, registry: deps.registry.withoutHostSessions() };
   }
   return deps;
+}
+
+export async function resolveMediaRunnerDeps(ctx: RuntimeContext, overrides: Partial<MediaRunnerDeps> = {}): Promise<MediaRunnerDeps> {
+  const deps = mediaRunnerDeps(ctx, overrides);
+  if (ctx.webAccess || overrides.registry) return deps;
+  const fileConfig = await readConfigFileSafe(deps.configFile);
+  return { ...deps, registry: resolveMediaRegistry(deps.registry, fileConfig, { webAccess: false }) };
 }
 
 export function sendMediaError(res: Response, error: unknown, scope: string): void {
@@ -73,11 +89,64 @@ export function registerMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext, o
   const ctx = requireRuntimeContext(ctxRaw);
   const deps = () => mediaRunnerDeps(ctx, overrides);
 
+  app.get("/api/media/routing-policy", async (_req: Request, res: Response) => {
+    try {
+      const d = deps();
+      const { policy, source } = await loadRoutingPolicy(d.configFile, d.env ?? process.env);
+      res.json({ policy, source, choices: [...MEDIA_ROUTING_POLICIES] });
+    } catch (error) {
+      sendMediaError(res, error, "media");
+    }
+  });
+
+  app.put("/api/media/routing-policy", async (req: Request, res: Response) => {
+    if (ctx.webAccess) {
+      res.status(403).json({
+        ok: false,
+        code: "WEB_ROUTE_DISABLED",
+        error: "Routing policy changes are not available on the shared web instance.",
+      });
+      return;
+    }
+    try {
+      const requested = parseMediaRoutingPolicy(req.body?.policy);
+      if (!requested) {
+        throw new MediaJobError("MEDIA_INVALID_REQUEST", `policy must be one of: ${MEDIA_ROUTING_POLICIES.join(", ")}`);
+      }
+      const d = deps();
+      await updateConfigFileAtomic(d.configFile, (cfg) => {
+        const media = cfg.media && typeof cfg.media === "object" && !Array.isArray(cfg.media)
+          ? (cfg.media as Record<string, unknown>)
+          : {};
+        cfg.media = { ...media, routingPolicy: requested };
+      });
+      const effective = resolveRoutingPolicy({ media: { routingPolicy: requested } }, d.env ?? process.env);
+      res.json({ ok: true, policy: effective.policy, source: effective.source });
+    } catch (error) {
+      sendMediaError(res, error, "media");
+    }
+  });
+
   app.get("/api/media/catalog", async (req: Request, res: Response) => {
-    const d = deps();
-    const kind = KINDS.find((k) => k === req.query.kind);
-    const keys = await MediaKeySnapshot.load(d.configFile, d.env ?? process.env, d.mcpConnectionManager, d.sessionRuntime?.snapshot());
-    res.json(buildMediaCatalog(d.registry, keys, kind, await loadVendorLogos(ctx.rootDir)));
+    try {
+      const d = await resolveMediaRunnerDeps(ctx, overrides);
+      const env = d.env ?? process.env;
+      const kind = KINDS.find((k) => k === req.query.kind);
+      let policy: MediaRoutingPolicy;
+      if (req.query.policy !== undefined && req.query.policy !== "") {
+        const parsed = parseMediaRoutingPolicy(req.query.policy);
+        if (!parsed) {
+          throw new MediaJobError("MEDIA_INVALID_REQUEST", `policy must be one of: ${MEDIA_ROUTING_POLICIES.join(", ")}`);
+        }
+        policy = parsed;
+      } else {
+        policy = (await loadRoutingPolicy(d.configFile, env)).policy;
+      }
+      const keys = await MediaKeySnapshot.load(d.configFile, env, d.mcpConnectionManager, d.sessionRuntime?.snapshot());
+      res.json(buildMediaCatalog(d.registry, keys, kind, await loadVendorLogos(ctx.rootDir), policy));
+    } catch (error) {
+      sendMediaError(res, error, "media");
+    }
   });
 
   // Logos for every UI, served from the one folder the studio kit owns. SVGs are
@@ -105,7 +174,7 @@ export function registerMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext, o
     try {
       const requestId = readRequestId(req.body?.requestId);
       const body = parseMediaJobBody(req.body);
-      const d = deps();
+      const d = await resolveMediaRunnerDeps(ctx, overrides);
       const prepared = await prepareMediaJob(d, body);
       const email = webUserEmail(res);
       const spend = ctx.webAccess?.spend;

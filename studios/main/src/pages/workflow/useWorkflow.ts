@@ -120,7 +120,7 @@ export function useWorkflow(def: WorkflowDef) {
     const id = slotModel(step.id, step.model);
     if (!id) return [];
     const model = catalog?.models.find((item) => item.id === id);
-    return [{ step, model, choice: model ? chooseRoute(model) : null, available: step.available?.[id] }];
+    return [{ step, model, choice: model ? chooseRoute(model, undefined, undefined, catalog?.routingPolicy) : null, available: step.available?.[id] }];
   });
   const webSpend = useStudio((s) => s.webSpend);
   const quote = estimate.estimate;

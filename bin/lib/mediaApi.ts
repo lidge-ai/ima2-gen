@@ -10,8 +10,8 @@ export { waitForJob } from "./mediaWait.js";
 type Dict = Record<string, unknown>;
 type Input = Dict & { role?: string; path?: string };
 type Cursor = { before: string | number; beforeFilename: string };
-type Catalog = { adapters: Dict[]; models: (Dict & { routes: Dict[] })[] };
-type Filters = { kind?: string; vendor?: string; task?: string; model?: string; adapter?: string; keyed?: boolean; maxUsd?: number };
+type Catalog = { adapters: Dict[]; models: (Dict & { routes: Dict[] })[]; routingPolicy?: string };
+type Filters = { kind?: string; vendor?: string; task?: string; model?: string; adapter?: string; keyed?: boolean; maxUsd?: number; policy?: string };
 async function call<T>(base: string, path: string, options?: RequestOptions, secrets: string[] = []): Promise<T> {
   try { return await request<T>(base, path, options); } catch (error) { throw toMediaApiError(error, secrets); }
 }
@@ -45,7 +45,11 @@ function redactAdapter(adapter: Dict): Dict {
 }
 export function publicCatalog<T extends Catalog>(data: T): T { return { ...data, adapters: data.adapters.map(redactAdapter) }; }
 export async function catalog(base: string, filters: Filters = {}) {
-  const data = await call<Catalog>(base, `/api/media/catalog${filters.kind ? `?kind=${enc(filters.kind)}` : ""}`);
+  const qs = new URLSearchParams();
+  if (filters.kind) qs.set("kind", filters.kind);
+  if (filters.policy) qs.set("policy", filters.policy);
+  const query = qs.toString();
+  const data = await call<Catalog>(base, `/api/media/catalog${query ? `?${query}` : ""}`);
   return filterCatalog(data, filters);
 }
 export async function keyStatus(base: string, options: { redact?: boolean } = {}) {
@@ -227,6 +231,29 @@ export function mcpConnect(base: string, id: string) { return callMcpState(base,
 export function mcpRefresh(base: string, id: string) { return callMcpState(base, `/api/mcp/providers/${enc(id)}/refresh`, { method: "POST", body: {} }); }
 export function mcpDisconnect(base: string, id: string) { return callMcpState(base, `/api/mcp/providers/${enc(id)}/connection`, { method: "DELETE" }); }
 export function mcpModels(base: string, id: string) { return call<Dict>(base, `/api/mcp/providers/${enc(id)}/models`); }
+export function routingPolicy(base: string) { return call<Dict>(base, "/api/media/routing-policy"); }
+export function setRoutingPolicy(base: string, policy: string) { return call<Dict>(base, "/api/media/routing-policy", { method: "PUT", body: { policy } }); }
+export function mediaProviders(base: string) { return call<Dict>(base, "/api/media/providers"); }
+export async function addMediaProvider(base: string, body: Dict, secrets: string[] = []) {
+  const response = await call<Dict>(base, "/api/media/providers", { method: "POST", body }, secrets);
+  return secrets.length ? scrubResult(response, secrets) as Dict : response;
+}
+export async function updateMediaProvider(base: string, id: string, body: Dict, secrets: string[] = []) {
+  const response = await call<Dict>(base, `/api/media/providers/${enc(id)}`, { method: "PUT", body }, secrets);
+  return secrets.length ? scrubResult(response, secrets) as Dict : response;
+}
+export function removeMediaProvider(base: string, id: string) { return call<Dict>(base, `/api/media/providers/${enc(id)}`, { method: "DELETE" }); }
+export function testMediaProvider(base: string, id: string) { return post<Dict>(base, `/api/media/providers/${enc(id)}/test`, {}); }
+export function customMcpProviders(base: string) { return call<Dict>(base, "/api/mcp/custom-providers"); }
+export async function addCustomMcpProvider(base: string, body: Dict, secrets: string[] = []) {
+  const response = await call<Dict>(base, "/api/mcp/custom-providers", { method: "POST", body }, secrets);
+  return secrets.length ? scrubResult(response, secrets) as Dict : response;
+}
+export async function updateCustomMcpProvider(base: string, id: string, body: Dict, secrets: string[] = []) {
+  const response = await call<Dict>(base, `/api/mcp/custom-providers/${enc(id)}`, { method: "PUT", body }, secrets);
+  return secrets.length ? scrubResult(response, secrets) as Dict : response;
+}
+export function removeCustomMcpProvider(base: string, id: string) { return call<Dict>(base, `/api/mcp/custom-providers/${enc(id)}`, { method: "DELETE" }); }
 export function mediaActions(base: string, provider?: string) {
   return call<Dict>(base, `/api/media/actions${provider ? `?provider=${enc(provider)}` : ""}`);
 }

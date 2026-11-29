@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StudioApiError, imageRoutes, type Catalog, type CatalogModel, type ImageTask } from "@ima2/studio-kit";
+import { StudioApiError, imageRoutes, type Catalog, type CatalogModel, type ImageTask, type MediaRoutingPolicy } from "@ima2/studio-kit";
 import { useStudio, useStudioApi } from "../../studio/context.tsx";
 import { syncModelToUrl } from "../../studio/draft.ts";
 import { spendBlock } from "../../studio/spend.ts";
@@ -8,26 +8,26 @@ import { quoteText, useServerQuote } from "../../ui/quote.ts";
 import { defaultModel, emptyState, problem, resolve, toBody, withForm, type ToolState } from "./imageState.ts";
 
 /** Picks a model and route, and resets the settings that belong to the previous route. The images and prompt stay. */
-function withModel(state: ToolState, model: CatalogModel | undefined, provider = ""): ToolState {
+function withModel(state: ToolState, model: CatalogModel | undefined, provider = "", policy?: MediaRoutingPolicy): ToolState {
   const next = { ...state, model: model?.id, provider };
-  return withForm(next, resolve(model, next).form);
+  return withForm(next, resolve(model, next, policy).form);
 }
 
 /** active: the tool is the form on screen; only then does its model go to the address. */
 export function useImageTool(catalog: Catalog, tool: ImageTask, requested: string | undefined, active: boolean) {
   const studio = useStudioApi();
   const webSpend = useStudio((s) => s.webSpend);
-  const [state, setState] = useState<ToolState>(() => withModel(emptyState(tool), defaultModel(catalog, tool, requested)));
+  const [state, setState] = useState<ToolState>(() => withModel(emptyState(tool), defaultModel(catalog, tool, requested), "", catalog.routingPolicy));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The page owns which tool is open; images and the prompt carry over, the model and its settings follow the tool.
   useEffect(() => {
-    setState((s) => (s.tool === tool ? s : withModel({ ...s, tool }, defaultModel(catalog, tool, requested))));
+    setState((s) => (s.tool === tool ? s : withModel({ ...s, tool }, defaultModel(catalog, tool, requested), "", catalog.routingPolicy)));
   }, [catalog, tool, requested]);
   useEffect(() => { if (active) syncModelToUrl("image", state.model); }, [state.model, active]);
 
   const model = catalog.models.find((m) => m.id === state.model);
-  const { choice, form } = resolve(model, state);
+  const { choice, form } = resolve(model, state, catalog.routingPolicy);
   const route = choice.kind === "chosen" || choice.kind === "default" ? choice.route : undefined;
   const priced = route ?? (choice.kind === "needs-key" ? choice.route : undefined);
   const missing = problem(model, form, state);
@@ -52,8 +52,8 @@ export function useImageTool(catalog: Catalog, tool: ImageTask, requested: strin
     state, model, form, choice, route, blocked, sending, error, cost,
     routes: model ? imageRoutes(model, state.tool) : [],
     canSend: !!route && !blocked && !sending && !(webSpend && quote.pending),
-    pickModel: (id: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === id))),
-    pickRoute: (provider: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === s.model), provider)),
+    pickModel: (id: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === id), "", catalog.routingPolicy)),
+    pickRoute: (provider: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === s.model), provider, catalog.routingPolicy)),
     set: (patch: Partial<Pick<ToolState, "prompt" | "resolution" | "aspectRatio" | "quality" | "count">>) => setState((s) => ({ ...s, ...patch })),
     addImages: (values: readonly SlotValue[]) => setState((s) => ({ ...s, images: [...s.images, ...values] })),
     // The mask was painted on the first image; it goes when that image does.

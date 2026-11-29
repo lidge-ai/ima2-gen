@@ -1,6 +1,6 @@
 import {
   EDIT_TASKS, chooseEditRoute, editForm, editRoutes,
-  type Catalog, type CatalogModel, type EditForm, type EditTask, type MediaSubmitBody, type RouteChoice,
+  type Catalog, type CatalogModel, type EditForm, type EditTask, type MediaRoutingPolicy, type MediaSubmitBody, type RouteChoice,
 } from "@ima2/studio-kit";
 import { messages, tr } from "../../i18n.ts";
 import type { SlotValue } from "../../ui/UploadSlot.tsx";
@@ -49,9 +49,9 @@ export interface Resolved {
   form: EditForm | null;
 }
 
-export function resolve(model: CatalogModel | undefined, state: EditState): Resolved {
+export function resolve(model: CatalogModel | undefined, state: EditState, policy?: MediaRoutingPolicy): Resolved {
   if (!model) return { choice: { kind: "unavailable" }, form: null };
-  const choice = chooseEditRoute(model, state.tool, state.provider || undefined);
+  const choice = chooseEditRoute(model, state.tool, state.provider || undefined, policy);
   const route = choice.kind === "unavailable" ? undefined : choice.route;
   return { choice, form: route ? editForm(model, route.providerId, state.tool) : null };
 }

@@ -23,6 +23,9 @@
 
 /* ── Per-model settings ── */
 .media-routes { min-width: 0; margin: 0; padding: 0; border: 0; }
+.media-tools__select.media-routing-policy { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; color: var(--text-muted); font-size: 11px; }
+.media-tools__select.media-routing-policy select { min-height: 28px; padding: 3px 8px; border: 1px solid var(--hairline); background: var(--surface-2); color: var(--text); font-size: 11px; }
+.media-routing-policy-hint { margin: -2px 0 6px; color: var(--text-muted); font-size: 11px; line-height: 1.4; }
 .media-route { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 6px 8px; border: 1px solid var(--hairline-soft); background: var(--control-bg); color: var(--text); font-size: 12px; cursor: pointer; }
 .media-route { border-radius: var(--r-sm); }
 .media-route:has(input:checked) { border-color: var(--hairline); background: var(--accent-soft); }

@@ -26,6 +26,16 @@ export type {
 
 export type RouteKind = "direct" | "aggregator" | "local" | "mcp" | "session";
 
+export const MEDIA_ROUTING_POLICIES = ["direct-first", "cheapest", "subscription-first"] as const;
+export type MediaRoutingPolicy = (typeof MEDIA_ROUTING_POLICIES)[number];
+export type MediaRoutingPolicySource = "env" | "config" | "default";
+
+export interface MediaRoutingPolicyInfo {
+  policy: MediaRoutingPolicy;
+  source: MediaRoutingPolicySource;
+  choices: readonly MediaRoutingPolicy[];
+}
+
 export type SessionState = "ready" | "not_logged_in" | "reauth_required";
 
 export type McpConnectionState = "disconnected" | "connecting" | "auth_required" | "connected" | "offline" | "error";
@@ -115,6 +125,7 @@ export interface CatalogProvider {
 export interface Catalog {
   models: readonly CatalogModel[];
   providers: readonly CatalogProvider[];
+  routingPolicy?: MediaRoutingPolicy;
 }
 
 /** A run on the person's own machine (route "local"): no provider price, only the time it usually takes. */
@@ -182,6 +193,8 @@ export interface MediaSubmitBody {
   model: string;
   /** Provider id from CatalogRoute. Omit to let the server pick the default keyed route. */
   provider?: string;
+  /** Optional per-request routing policy override when provider is omitted. */
+  policy?: MediaRoutingPolicy;
   task: MediaTask;
   prompt?: string;
   negativePrompt?: string;

@@ -97,7 +97,7 @@ function clientWorkflowValues(fields: readonly WorkflowField[]): ObjectSchema {
 
 function mediaJobSchema(clientPath: boolean): ObjectSchema {
   return object({
-    model: { type: "string", minLength: 1, maxLength: MAX_SHORT_STRING }, task, adapter: shortString,
+    model: { type: "string", minLength: 1, maxLength: MAX_SHORT_STRING }, task, adapter: shortString, policy: routingPolicy,
     prompt: { type: "string", maxLength: MAX_PROMPT_CHARS }, negativePrompt: { type: "string", maxLength: MAX_PROMPT_CHARS },
     durationSec: { type: "number" }, resolution: shortString, quality: shortString, aspectRatio: shortString,
     seed: { type: "integer" }, count: { type: "integer" }, audio: { type: "boolean" }, vendorOptions: { type: "object" },
@@ -112,17 +112,19 @@ function output(properties: Record<string, object>): ObjectSchema {
     status: { type: ["string", "number"] }, ...properties } };
 }
 
-type ToolMode = "read" | "local" | "connect" | "billed" | "cancel";
+type ToolMode = "read" | "probe" | "local" | "connect" | "billed" | "cancel";
 function tool(name: string, title: string, description: string, inputSchema: ObjectSchema,
   properties: Record<string, object>, mode: ToolMode = "read"): MediaToolDescriptor {
   return { name, title, description, inputSchema, outputSchema: output(properties), billed: mode === "billed", annotations: {
-    readOnlyHint: mode === "read", destructiveHint: mode === "cancel", idempotentHint: mode !== "billed",
-    openWorldHint: mode === "billed" || mode === "cancel" || mode === "connect",
+    readOnlyHint: mode === "read" || mode === "probe", destructiveHint: mode === "cancel", idempotentHint: mode !== "billed",
+    openWorldHint: mode === "billed" || mode === "cancel" || mode === "connect" || mode === "probe",
   } };
 }
 
 const billedDescription = "BILLED: runs on the user's own provider key and is charged by that provider. Call media_estimate (or workflow_estimate) first. requestId is the job handle. Before submitting, ima2 checks whether it already knows this requestId (running, recent, or saved in history) and refuses it if so. The check is best-effort: it is not atomic with the submit and cannot see very old or pre-restart ids, so a retry can still create a second, separately billed job. Check media_job_status before retrying. If you cancel after the job was submitted, it keeps running; check media_job_status with your requestId.";
-const mcpProvider = { type: "string", enum: ["runway", "higgsfield"] };
+const providerId = { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" };
+const routingPolicy = { type: "string", enum: ["direct-first", "cheapest", "subscription-first"] };
+const mcpProvider = providerId;
 const estimateOutput = { model: string, adapter: string, usd: { type: ["number", "null"] }, quote: { type: "object" }, prices: { type: "array" }, quantity: { type: ["number", "null"] }, unit: string, note: string, route: { type: "string", description: "Route type: direct, aggregator, local, mcp, or session." }, hasKey: { type: "boolean" },
   local: { type: "object", properties: { expectedSec: { type: ["number", "null"] }, basis: string, mayBill: { type: "boolean" } } } };
 const jobOutput = { requestId: string, jobId: string, model: string, adapter: string, outputs: { type: "array" },
@@ -137,10 +139,12 @@ function catalogTools(): MediaToolDescriptor[] {
   Object.assign(submit.properties, { requestId, wait, timeoutSec: timeout(600) });
   submit.required = [...(submit.required ?? []), "requestId"];
   return [
-    tool("media_catalog", "Media catalog", "List available media models and routes (direct, aggregator, local, connected mcp for Runway/Higgsfield, and OAuth session routes openai-oauth/xai-oauth); maxUsd filters by the cheapest published price.", object({ kind, vendor: shortString, task, model: shortString, adapter: shortString, keyed: { type: "boolean" }, maxUsd: { type: "number" } }), { models: { type: "array" }, adapters: { type: "array" } }),
+    tool("media_catalog", "Media catalog", "List available media models and routes (direct, aggregator, local, connected mcp for Runway/Higgsfield or custom MCP providers, and OAuth session routes openai-oauth/xai-oauth); policy overrides default route selection and maxUsd filters by the cheapest published price.", object({ kind, vendor: shortString, task, model: shortString, adapter: shortString, keyed: { type: "boolean" }, maxUsd: { type: "number" }, policy: routingPolicy }), { models: { type: "array" }, adapters: { type: "array" }, routingPolicy: string }),
     tool("media_keys_status", "Media keys status", "Inspect provider key availability.", object({}), { vocabularies: { type: "array" } }),
+    tool("media_providers", "Media providers", "List configured custom BYOK providers (masked keys), built-in presets, and the active routing policy.", object({}), { presets: { type: "array" }, providers: { type: "array" }, routingPolicy: { type: "object" } }),
+    tool("media_provider_test", "Test media provider", "Probe a configured custom BYOK provider's /v1/models endpoint for connectivity and model discovery (free, non-billed).", object({ id: providerId }, ["id"]), { latencyMs: { type: "number" }, models: { type: "array" }, reason: string }, "probe"),
     tool("media_estimate", "Estimate media", "Informational: published price x quantity for the chosen route. The price row is chosen from the request (task, resolution, quality, audio, duration); one image and the route's default clip length are assumed when not given. usd is set when one published price applies; quote carries the full answer (exact, from, range, usage, unpriced, unknown, local, account). Connected mcp routes report quote state 'account' (billed to account credits). The provider's actual bill may differ.", estimate, estimateOutput),
-    tool("media_submit", "Submit media", `${billedDescription} Supports direct, aggregator, local, connected mcp (Runway/Higgsfield), and OAuth session (openai-oauth, xai-oauth) routes.`, submit, jobOutput, "billed"),
+    tool("media_submit", "Submit media", `${billedDescription} Supports direct, aggregator, local, connected mcp (Runway/Higgsfield or custom MCP providers), and OAuth session (openai-oauth, xai-oauth) routes.`, submit, jobOutput, "billed"),
   ];
 }
 
@@ -154,8 +158,8 @@ function mcpActionTools(): MediaToolDescriptor[] {
     timeoutSec: timeout(600),
   }, ["action", "requestId"]);
   return [
-    tool("media_mcp_status", "MCP provider status", "Inspect connected MCP provider status (Runway, Higgsfield), including connection state and readiness.", object({ provider: mcpProvider }), { providers: { type: "array" }, status: mcpStatusValue }),
-    tool("media_mcp_connect", "Connect MCP provider", "Connect or refresh an MCP provider session (Runway, Higgsfield). Returns status including authorizationUrl when browser OAuth sign-in is required.", object({ provider: mcpProvider, action: { type: "string", enum: ["connect", "refresh"] } }, ["provider"]), { status: mcpStatusValue, authorizationUrl: { type: ["string", "null"] } }, "connect"),
+    tool("media_mcp_status", "MCP provider status", "Inspect connected MCP provider status (Runway, Higgsfield, and configured custom MCP providers), including connection state and readiness.", object({ provider: mcpProvider }), { providers: { type: "array" }, status: mcpStatusValue }),
+    tool("media_mcp_connect", "Connect MCP provider", "Connect or refresh an MCP provider session (Runway, Higgsfield, or custom MCP providers). Returns status including authorizationUrl when browser OAuth sign-in is required.", object({ provider: mcpProvider, action: { type: "string", enum: ["connect", "refresh"] } }, ["provider"]), { status: mcpStatusValue, authorizationUrl: { type: ["string", "null"] } }, "connect"),
     tool("media_actions", "Media actions", "List provider-native media actions (Runway, Higgsfield) with their input roles, parameter schemas, and availability.", object({ provider: mcpProvider }), { actions: { type: "array" } }),
     tool("media_action", "Run media action", `${billedDescription} Executes a provider-native action from media_actions (sync readOnly actions return data directly; async actions run on connected provider account credits).`, actionInput, {
       ...jobOutput,

@@ -95,6 +95,9 @@ function respondFixture(state: FixtureState, path: string, url: URL, data: Recor
   if (path === "/api/media/catalog") return json(res, { models: [], adapters: [{ id: "fake", maskedKey: secrets[0], extraFields: [{ name: "extra", value: secrets[1] }], status: { maskedKey: secrets[2] } }] });
   if (path === "/api/keys/vocabulary") return json(res, { vocabularies: [{ vocabulary: "fake", extraFields: [{ name: "x", value: secrets[0] }] }] });
   if (path === "/api/keys/status") return json(res, { fake: { configured: true, source: "config", maskedKey: secrets[1], value: secrets[2] } });
+  if (path === "/api/media/providers") return json(res, { presets: [{ id: "openrouter", label: "OpenRouter" }], providers: [{ id: "my-proxy", label: "My Proxy", baseUrl: "https://proxy.example/v1", maskedKey: "sk-...9999", apiKey: secrets[0], models: [] }] });
+  if (path === "/api/media/routing-policy") return json(res, { policy: "direct-first", source: "default", choices: ["direct-first", "cheapest", "subscription-first"] });
+  if (path === "/api/media/providers/my-proxy/test") return json(res, { ok: true, status: 200, latencyMs: 35, models: ["gpt-image-2"] });
   if (path === "/api/media/estimate") return json(res, { model: "fake/image", adapter: "fake", usd: 1, prices: [] });
   if (path === "/api/media/inputs") return json(res, { ref: "asset://uploaded" });
   if (path === "/api/media/jobs") return json(res, { jobs: [projectJob("media"), projectJob("workflow")], terminalJobs: [projectJob("media", true), projectJob("workflow", true)] });
@@ -175,7 +178,8 @@ function content(result: unknown) { return JSON.stringify(result); }
 function posts(calls: Array<{ method: string }>) { return calls.filter((item) => item.method === "POST"); }
 
 const cases: Array<[string, Record<string, unknown>]> = [
-  ["media_catalog", {}], ["media_keys_status", {}], ["media_estimate", { model: media.model, task: media.task }],
+  ["media_catalog", {}], ["media_keys_status", {}], ["media_providers", {}], ["media_provider_test", { id: "my-proxy" }],
+  ["media_estimate", { model: media.model, task: media.task }],
   ["media_submit", media], ["media_job_status", { requestId: "running" }], ["media_wait", { requestId: "running", timeoutSec: 1 }],
   ["media_jobs", { all: true }], ["media_cancel", { requestId: "running" }], ["media_result", { requestId: "req-1" }],
   ["media_history", {}], ["media_mcp_status", { provider: "runway" }], ["media_mcp_connect", { provider: "runway" }],
@@ -184,10 +188,10 @@ const cases: Array<[string, Record<string, unknown>]> = [
   ["workflow_estimate", { id: workflow.id, values: wf.values }], ["workflow_run", wf],
 ];
 
-test("listTools preserves all 18 server schemas, ordering and annotations", async () => {
+test("listTools preserves all 20 server schemas, ordering and annotations", async () => {
   const fake = await fixture(); const client = await connect(async () => fake.base);
   const list = await client.listTools();
-  assert.equal(list.tools.length, 18);
+  assert.equal(list.tools.length, 20);
   assert.deepEqual(list.tools, descriptors.map(({ name, title, description, inputSchema, outputSchema, annotations }) =>
     ({ name, title, description, inputSchema, outputSchema, annotations: { title, ...annotations } })));
 });
@@ -251,7 +255,7 @@ test("offline catalog is used only for unreachable resolution or descriptor netw
   const disconnected = await connect(async () => { throw Object.assign(new Error("offline"), { code: "SERVER_UNREACHABLE" }); });
   assert.deepEqual((await disconnected.listTools()).tools.map((tool) => tool.name), buildMediaToolDescriptors([]).map((tool) => tool.name));
   const fake = await fixture(); fake.setNetworkFailure(); const network = await connect(async () => fake.base);
-  assert.equal((await network.listTools()).tools.length, 18);
+  assert.equal((await network.listTools()).tools.length, 20);
   const denied = await fixture(); denied.setFailure("/api/media/tools", 401); const client = await connect(async () => denied.base);
   await assert.rejects(client.listTools());
   const redirect = await fixture(); redirect.setRedirect(); const redirected = await connect(async () => redirect.base);
@@ -262,7 +266,7 @@ test("offline catalog is used only for unreachable resolution or descriptor netw
 
 test("catalog, keys, job and history projections exclude secret fields", async () => {
   const fake = await fixture(); const client = await connect(async () => fake.base, fake.logs); await client.listTools();
-  for (const [name, args] of [["media_catalog", {}], ["media_keys_status", {}], ["media_job_status", { requestId: "running" }],
+  for (const [name, args] of [["media_catalog", {}], ["media_keys_status", {}], ["media_providers", {}], ["media_job_status", { requestId: "running" }],
     ["media_jobs", { all: true }], ["media_history", {}]] as const) {
     const result = await call(client, name, args);
     assert.equal(result.isError, undefined, content(result));
@@ -420,7 +424,7 @@ test("offline descriptors revalidate online workflow schema before uploading", a
     if (offline) throw Object.assign(new Error("offline"), { code: "SERVER_UNREACHABLE" });
     return fake.base;
   });
-  assert.equal((await client.listTools()).tools.length, 18); offline = false;
+  assert.equal((await client.listTools()).tools.length, 20); offline = false;
   const root = await mkdtemp(join(tmpdir(), "ima2-mcp-offline-")); closeAll.push(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const path = join(root, "source.png"); await writeFile(path, "fake");
   const invalid = await call(client, "workflow_estimate", { id: workflow.id, values: { video: [{ path, ref: "asset://other" }] } });

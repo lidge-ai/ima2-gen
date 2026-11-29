@@ -4,7 +4,7 @@
  * offers only routes that can run the tool and sends only the fields the route takes.
  */
 import { chooseRoute, type RouteChoice } from "./routing.ts";
-import type { CatalogModel, CatalogRoute, MediaInputRequirement, MediaTask, MediaTaskFieldName, MediaTaskFields } from "./types.ts";
+import type { CatalogModel, CatalogRoute, MediaInputRequirement, MediaRoutingPolicy, MediaTask, MediaTaskFieldName, MediaTaskFields } from "./types.ts";
 
 export const EDIT_TASKS = ["video-to-video", "video-extend", "video-upscale"] as const satisfies readonly MediaTask[];
 export type EditTask = (typeof EDIT_TASKS)[number];
@@ -43,6 +43,6 @@ export function editRoutes(model: CatalogModel, task: EditTask): CatalogRoute[] 
 }
 
 /** chooseRoute, limited to the routes that declare a form for the edit task. */
-export function chooseEditRoute(model: CatalogModel, task: EditTask, chosenProviderId?: string): RouteChoice {
-  return chooseRoute({ ...model, routes: editRoutes(model, task) }, chosenProviderId);
+export function chooseEditRoute(model: CatalogModel, task: EditTask, chosenProviderId?: string, policy?: MediaRoutingPolicy): RouteChoice {
+  return chooseRoute({ ...model, routes: editRoutes(model, task) }, chosenProviderId, undefined, policy);
 }

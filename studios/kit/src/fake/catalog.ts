@@ -4,6 +4,7 @@
  * real vendor price outside development.
  */
 import { PRICE_ROWS } from "./priceRows.ts";
+import { compareRoutesByPolicy } from "../routing.ts";
 import type {
   Catalog,
   CatalogModel,
@@ -11,6 +12,7 @@ import type {
   MediaKind,
   MediaModelSpec,
   MediaPrice,
+  MediaRoutingPolicy,
   MediaTask,
 } from "../types.ts";
 
@@ -428,7 +430,7 @@ function pricing(kind: MediaKind, tasks: readonly MediaTask[], usd: number | nul
   return [{ unit: PRICE_UNITS[id ?? ""] ?? unitFor(kind, tasks), usd, source: "fixture:fake", checkedAt: "2026-11-26" }];
 }
 
-function toModel(row: ModelRow, keyed: ReadonlySet<string>): CatalogModel {
+function toModel(row: ModelRow, keyed: ReadonlySet<string>, policy: MediaRoutingPolicy = "direct-first"): CatalogModel {
   const [id, label, kind, tasks, params, routes, routeParams] = row;
   const entries = Object.entries(routes).map(([providerId, usd]) => {
     const def = PROVIDERS[providerId]!;
@@ -446,7 +448,7 @@ function toModel(row: ModelRow, keyed: ReadonlySet<string>): CatalogModel {
       ...(ROUTE_TASKS[id]?.[providerId] ? { tasks: ROUTE_TASKS[id]![providerId]! } : {}),
     };
   });
-  const rank = (r: (typeof entries)[number]) => (r.keyConfigured ? 0 : 2) + (r.route === "direct" ? 0 : 1);
+  const byPolicy = compareRoutesByPolicy<(typeof entries)[number]>(kind, policy);
   return {
     id,
     vendor: id.split("/")[0]!,
@@ -454,12 +456,12 @@ function toModel(row: ModelRow, keyed: ReadonlySet<string>): CatalogModel {
     kind,
     tasks,
     params,
-    routes: entries.sort((a, b) => rank(a) - rank(b)),
+    routes: entries.sort((a, b) => Number(b.keyConfigured) - Number(a.keyConfigured) || byPolicy(a, b)),
     ...(routeParams ? { routeParams } : {}),
   };
 }
 
-export function makeCatalog(keyed: ReadonlySet<string>): Catalog {
+export function makeCatalog(keyed: ReadonlySet<string>, policy: MediaRoutingPolicy = "direct-first"): Catalog {
   const providers: CatalogProvider[] = Object.entries(PROVIDERS).map(([id, def]) => ({
     id,
     label: def.label,
@@ -481,7 +483,7 @@ export function makeCatalog(keyed: ReadonlySet<string>): Catalog {
     } : {}),
     ...(def.extraFields ? { extraFields: def.extraFields } : {}),
   }));
-  return { providers, models: MODELS.map((row) => toModel(row, keyed)) };
+  return { providers, models: MODELS.map((row) => toModel(row, keyed, policy)), routingPolicy: policy };
 }
 
 /** The settings one route of a model accepts, as the wire catalog sends them. */
@@ -493,8 +495,9 @@ export function routeParamsFor(model: CatalogModel, providerId: string): Params 
 export const DEFAULT_KEYED: readonly string[] = ["openai", "fal"];
 
 /** Translate the reusable fixture data into L0's wire catalog. */
-export function wireCatalog(keys: import("./keys.ts").Keys) {
-  const catalog = makeCatalog(keys.keyed);
+export function wireCatalog(keys: import("./keys.ts").Keys, policyOverride?: MediaRoutingPolicy) {
+  const policy = policyOverride ?? keys.routingPolicy;
+  const catalog = makeCatalog(keys.keyed, policy);
   const models = catalog.models.map((model) => ({
     id: model.id,
     label: model.label,
@@ -545,5 +548,5 @@ export function wireCatalog(keys: import("./keys.ts").Keys) {
     })),
     modelCount: models.filter((model) => model.routes.some((route) => route.adapter === provider.id)).length,
   }));
-  return { models, adapters };
+  return { models, adapters, routingPolicy: policy };
 }

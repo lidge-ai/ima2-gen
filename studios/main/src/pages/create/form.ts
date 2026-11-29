@@ -3,6 +3,7 @@ import {
   chooseRoute,
   sameResolution,
   type CatalogModel,
+  type MediaRoutingPolicy,
   type MediaSubmitBody,
   type MediaTask,
   type ResultSettings,
@@ -163,9 +164,9 @@ export function taskFor(model: CatalogModel, form: CreateForm): MediaTask | null
   return model.tasks[0] ?? null;
 }
 
-export function routeFor(model: CatalogModel | undefined, form: CreateForm): RouteChoice {
+export function routeFor(model: CatalogModel | undefined, form: CreateForm, policy?: MediaRoutingPolicy): RouteChoice {
   if (!model) return { kind: "unavailable" };
-  return chooseRoute(model, form.provider || undefined, taskFor(model, form) ?? undefined);
+  return chooseRoute(model, form.provider || undefined, taskFor(model, form) ?? undefined, policy);
 }
 
 export function problem(model: CatalogModel | undefined, form: CreateForm): string | null {

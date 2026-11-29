@@ -1,6 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { listProviders } from "../../mcp/providerRegistry.js";
+import {
+  listProviders,
+  readCustomMcpProvidersFromConfig,
+  type CustomMcpProviderConfig,
+} from "../../mcp/providerRegistry.js";
 import type { McpConnectionState } from "../../mcp/types.js";
+import { readCustomByokProviders, resolvePolymorphicSecret } from "./custom/store.js";
 import type {
   MediaCredentialSpec,
   MediaMcpConnectionManager,
@@ -77,11 +82,21 @@ function resolveApiKey(spec: MediaCredentialSpec, lookup: MediaKeyLookup): { api
     if (v) return { apiKey: v, source: "env" };
   }
   const fromFile = nonEmpty(lookup.fileConfig[spec.configKey]);
-  return fromFile ? { apiKey: fromFile, source: "config" } : { source: "none" };
+  if (fromFile) return { apiKey: fromFile, source: "config" };
+  const custom = readCustomByokProviders(lookup.fileConfig).find((p) => p.id === spec.keyVocabulary);
+  if (custom?.apiKey) {
+    const resolved = resolvePolymorphicSecret(custom.apiKey, lookup.env);
+    if (resolved.value) return { apiKey: resolved.value, source: resolved.source };
+  }
+  return { source: "none" };
 }
 
-function snapshotMcpProvider(providerId: string, mcpManager?: MediaMcpConnectionManager): McpProviderStateSnapshot {
-  const descriptor = listProviders([providerId]).find((entry) => entry.id === providerId);
+function snapshotMcpProvider(
+  providerId: string,
+  mcpManager?: MediaMcpConnectionManager,
+  customProviders?: readonly CustomMcpProviderConfig[],
+): McpProviderStateSnapshot {
+  const descriptor = listProviders([providerId], customProviders).find((entry) => entry.id === providerId);
   const executable = descriptor?.executable === true;
   let state: McpConnectionState = "disconnected";
   if (mcpManager) {
@@ -98,16 +113,20 @@ function snapshotMcpProvider(providerId: string, mcpManager?: MediaMcpConnection
   };
 }
 
-function loadMcpSnapshots(mcpManager?: MediaMcpConnectionManager): Record<string, McpProviderStateSnapshot> {
+function loadMcpSnapshots(
+  mcpManager?: MediaMcpConnectionManager,
+  customProviders?: readonly CustomMcpProviderConfig[],
+): Record<string, McpProviderStateSnapshot> {
   const out: Record<string, McpProviderStateSnapshot> = {};
-  for (const descriptor of listProviders([])) {
-    out[descriptor.id] = snapshotMcpProvider(descriptor.id, mcpManager);
+  for (const descriptor of listProviders([], customProviders)) {
+    out[descriptor.id] = snapshotMcpProvider(descriptor.id, mcpManager, customProviders);
   }
   return out;
 }
 
 function resolveMcpCredential(providerId: string, lookup: MediaKeyLookup): ResolvedMediaCredential {
-  const snap = lookup.mcpProviders?.[providerId] ?? snapshotMcpProvider(providerId);
+  const customProviders = readCustomMcpProvidersFromConfig(lookup.fileConfig);
+  const snap = lookup.mcpProviders?.[providerId] ?? snapshotMcpProvider(providerId, undefined, customProviders);
   return {
     apiKey: undefined,
     source: "none",
@@ -206,10 +225,12 @@ export class MediaKeySnapshot {
     mcpManager?: MediaMcpConnectionManager,
     sessionSnapshot?: Readonly<Record<string, MediaSessionProviderSnapshot>>,
   ): Promise<MediaKeySnapshot> {
+    const fileConfig = await readConfigFileSafe(configFile);
+    const customProviders = readCustomMcpProvidersFromConfig(fileConfig);
     return new MediaKeySnapshot({
       env,
-      fileConfig: await readConfigFileSafe(configFile),
-      mcpProviders: loadMcpSnapshots(mcpManager),
+      fileConfig,
+      mcpProviders: loadMcpSnapshots(mcpManager, customProviders),
       ...(sessionSnapshot ? { sessionProviders: sessionSnapshot } : {}),
     });
   }

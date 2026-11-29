@@ -2,12 +2,13 @@ import type { Express, Request, Response } from "express";
 import { MediaKeySnapshot } from "../lib/providers/media/credentials.js";
 import { MediaJobError } from "../lib/providers/media/errors.js";
 import { estimateMediaJob } from "../lib/providers/media/estimate.js";
+import { loadRoutingPolicy } from "../lib/providers/media/registry.js";
 import type { MediaRunnerDeps } from "../lib/providers/media/runner.js";
 import { buildMediaToolDescriptors, MEDIA_TOOL_SCHEMA_VERSION, workflowValuesSchema, type WorkflowSchemaSource } from "../lib/providers/media/toolSchema.js";
 import { MAX_PROMPT_CHARS, parseMediaJobBody } from "../lib/providers/media/validate.js";
 import { WORKFLOWS } from "../lib/workflows/index.js";
 import { requireRuntimeContext, type RouteRuntimeContext } from "../lib/runtimeContext.js";
-import { mediaRunnerDeps, sendMediaError } from "./media.js";
+import { resolveMediaRunnerDeps, sendMediaError } from "./media.js";
 
 /** The POST /api/media body plus the two estimate-only fields: priceVariant names a row, characters is the length of the text. */
 export function parseEstimateBody(raw: unknown) {
@@ -40,9 +41,11 @@ export function registerMediaToolRoutes(app: Express, ctxRaw: RouteRuntimeContex
   app.post("/api/media/estimate", async (req: Request, res: Response) => {
     try {
       const body = parseEstimateBody(req.body);
-      const deps = mediaRunnerDeps(ctx, options.deps);
-      const keys = await MediaKeySnapshot.load(deps.configFile, deps.env ?? process.env, deps.mcpConnectionManager, deps.sessionRuntime?.snapshot());
-      res.json(estimateMediaJob(deps.registry, keys, body));
+      const deps = await resolveMediaRunnerDeps(ctx, options.deps);
+      const env = deps.env ?? process.env;
+      const keys = await MediaKeySnapshot.load(deps.configFile, env, deps.mcpConnectionManager, deps.sessionRuntime?.snapshot());
+      const policy = body.policy ?? (await loadRoutingPolicy(deps.configFile, env)).policy;
+      res.json(estimateMediaJob(deps.registry, keys, body, policy));
     } catch (error) {
       sendMediaError(res, error, "media-estimate");
     }

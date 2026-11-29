@@ -11,7 +11,7 @@ export function useCreate(catalog: Catalog, form: CreateForm, set: (patch: Parti
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const model = catalog.models.find((m) => m.id === form.model);
-  const choice = routeFor(model, form);
+  const choice = routeFor(model, form, catalog.routingPolicy);
   const route = choice.kind === "chosen" || choice.kind === "default" ? choice.route : undefined;
   const priced = route ?? (choice.kind === "needs-key" ? choice.route : undefined);
   const webSpend = useStudio((s) => s.webSpend);

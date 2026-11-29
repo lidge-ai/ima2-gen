@@ -80,8 +80,8 @@ routes/
 | File | Lines | Responsibility |
 |---|---:|---|
 | `server.ts` | 642 | Express bootstrap, middleware wiring, OAuth startup, runtime advertisement, port fallback, post-listen MCP restore, coordinated shutdown, route registration, static serving |
-| `config.ts` | 584 | Centralized runtime config (env > `~/.ima2/config.json` > defaults), prompt import/index caps, web-search/reasoning-effort defaults, API-provider defaults, and backward-compatible flat re-exports |
-| `routes/index.ts` | 111 | Route registration hub: health, capabilities, events, storage, metadata, history, imageImport, sessions, edit, nodes, multimode, generate, agent, prompt builder, generationRequestLog, annotations, canvasVersions, comfy, prompts, prompt import, keys, auth, quota, grok, agy, video, videoExtended, mcpMultishot, studios, showcase, media tools (tool descriptors, estimate, workflow schema), and (when `features.cardNews`) cardNews |
+| `config.ts` | 598 | Centralized runtime config (env > `~/.ima2/config.json` > defaults), prompt import/index caps, web-search/reasoning-effort defaults, API-provider defaults, and backward-compatible flat re-exports |
+| `routes/index.ts` | 113 | Route registration hub: health, capabilities, events, storage, metadata, history, imageImport, sessions, edit, nodes, multimode, generate, agent, prompt builder, generationRequestLog, annotations, canvasVersions, comfy, prompts, prompt import, keys, auth, quota, grok, agy, video, videoExtended, mcpMultishot, studios, showcase, media tools (tool descriptors, estimate, workflow schema), and (when `features.cardNews`) cardNews |
 | `routes/mcpMultishot.ts` | 120 | Multishot (multi-scene) video generation route via Runway MCP |
 | `routes/showcase.ts` | 141 | `GET /api/showcase` lists finished example clips from `showcase.json` in `IMA2_SHOWCASE_DIR` (default `<config dir>/showcase`); `GET /api/showcase/media/:file` serves its files with Range support |
 | `routes/capabilities.ts` | 47 | `GET /api/capabilities` — agent-facing runtime defaults; `GET/PATCH /api/config/grok-planner` — Grok planner model query/update |
@@ -95,7 +95,7 @@ routes/
 | `routes/history.ts` | 171 | History list, cursor pagination, favorites-only filtering, grouped gallery, soft delete (OS trash), restore, gallery favorite toggle, permanent delete |
 | `routes/imageImport.ts` | 38 | `POST /api/history/import-local` raw image upload (PNG/JPEG/WebP) — Phase 10 drop-import for Canvas |
 | `routes/health.ts` | 154 | Providers, health, OAuth status, inflight list/cancel for classic/node/multimode jobs, billing |
-| `routes/mcpConnections.ts` | 175 | MCP provider list/status/connect/callback/refresh/disconnect/model routes; truthful state-to-HTTP mapping and secret-free responses |
+| `routes/mcpConnections.ts` | 351 | MCP provider list/status/connect/callback/refresh/disconnect/model routes; truthful state-to-HTTP mapping and secret-free responses |
 | `routes/storage.ts` | 48 | Gallery storage status and generated-folder open action |
 | `routes/metadata.ts` | 81 | `/api/metadata/read` for embedded XMP image metadata extraction |
 | `routes/annotations.ts` | 119 | `GET/PUT/DELETE /api/annotations/:filename` for canvas annotation overlays |
@@ -118,21 +118,21 @@ routes/
 | `ui/src/lib/sseStreamError.ts` | 77 | Shared `parseSseErrorPayload` — normalizes flat/nested SSE error shapes |
 | `bin/ima2.ts` | 499 | CLI setup, serve, status, doctor, open, reset, command dispatch (`serve --dev` enables verbose diagnostics) |
 | `bin/commands/mcp.ts` | 58 | MCP stdio server and tool listing CLI |
-| `bin/lib/mediaApi.ts` | 263 | Media API client, job submission and output retrieval |
+| `bin/lib/mediaApi.ts` | 290 | Media API client, job submission and output retrieval |
 | `bin/lib/mediaErrors.ts` | 100 | Media error conversion, redaction and MCP hints |
 | `bin/lib/mediaWait.ts` | 32 | Media event stream and job waiting |
 | `bin/lib/mcpServer.ts` | 132 | MCP server registration and dispatch |
-| `bin/lib/mcpMediaHandlers.ts` | 124 | Media MCP tool handlers and response projection |
+| `bin/lib/mcpMediaHandlers.ts` | 137 | Media MCP tool handlers and response projection |
 | `bin/lib/mcpWorkflowHandlers.ts` | 25 | Workflow MCP tool handlers |
-| `lib/providers/media/toolSchema.ts` | 208 | Media and workflow tool descriptors and schemas |
-| `lib/providers/media/estimate.ts` | 103 | Published media price estimates |
-| `routes/mediaTools.ts` | 51 | Media descriptors, estimates and workflow schema routes |
-| `bin/lib/media/catalogCmd.ts` | 30 | Catalog display |
+| `lib/providers/media/toolSchema.ts` | 212 | Media and workflow tool descriptors and schemas |
+| `lib/providers/media/estimate.ts` | 121 | Published media price estimates |
+| `routes/mediaTools.ts` | 54 | Media descriptors, estimates and workflow schema routes |
+| `bin/lib/media/catalogCmd.ts` | 33 | Catalog display |
 | `bin/lib/media/common.ts` | 97 | Shared media CLI inputs and options |
 | `bin/lib/media/jobCmd.ts` | 23 | Media job CLI actions |
 | `bin/lib/media/keysCmd.ts` | 58 | Media key CLI actions |
 | `bin/lib/media/progress.ts` | 18 | Media progress output |
-| `bin/lib/media/runCmd.ts` | 31 | Media job submission |
+| `bin/lib/media/runCmd.ts` | 34 | Media job submission |
 | `bin/lib/media/studioCmd.ts` | 23 | Studio CLI actions |
 | `bin/lib/media/workflowCmd.ts` | 46 | Workflow CLI input parsing |
 | `bin/commands/gen.ts` | 445 | CLI image-generation client with references, provider override, model, mode, moderation, web-search, reasoning-effort, session, timeout recovery, background preset (`--bg`), `--character` (MCP lanes), and output-dir options |
@@ -210,8 +210,8 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/runtimePorts.ts` | 106 | Port probing, fallback binding, and OAuth ready URL parsing |
 | `lib/mcp/tokenStore.ts` | 325 | Versioned 0600 MCP token records, endpoint/origin binding inspection, revision/tombstone CAS, and PID+nonce recovery lock |
 | `lib/mcp/oauthProvider.ts` | 164 | SDK OAuth provider, memory-only PKCE/state, bound credential persistence, scoped invalidation, and legacy binding migration |
-| `lib/mcp/connectionRuntime.ts` | 124 | MCP session/connection identity helpers, restore inspection, terminal/session-invalid error classification, and bounded concurrency |
-| `lib/mcp/connectionManager.ts` | 566 | Generation/epoch-safe connect, callback, refresh, disconnect, post-listen restore, budgeted auto-reconnect (3 consecutive drops without RPC), tool calls (with error content capture), and shutdown |
+| `lib/mcp/connectionRuntime.ts` | 206 | MCP session/connection identity helpers, restore inspection, terminal/session-invalid error classification, and bounded concurrency |
+| `lib/mcp/connectionManager.ts` | 639 | Generation/epoch-safe connect, callback, refresh, disconnect, post-listen restore, budgeted auto-reconnect (3 consecutive drops without RPC), tool calls (with error content capture), and shutdown |
 | `lib/mcp/characterRefs.ts` | 41 | Character provider binding resolution for MCP generate — element load, binding validation, refs expansion without trimming |
 | `lib/mcp/shutdown.ts` | 24 | Post-listen restore activation plus concurrent HTTP/MCP shutdown coordination and grace bound |
 | `lib/mcp/snapshotPipeline.ts` | 113 | Generation/epoch-safe live tool snapshot ingest and stale-result suppression |
@@ -301,7 +301,7 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/capabilities.ts` | 275 | Runtime provider and feature capability resolution |
 | `lib/characterBindings.ts` | 112 | Character provider binding validation, refs preservation guard, and drift detection |
 | `lib/composerSnapshot.ts` | 34 | Composer state snapshot normalization |
-| `lib/configKeys.ts` | 84 | Runtime configuration key definitions and validation |
+| `lib/configKeys.ts` | 92 | Runtime configuration key definitions and validation |
 | `lib/elementCompiler.ts` | 200 | Structured element prompt compilation and validation |
 | `lib/geminiApiImageAdapter.ts` | 2 | Compatibility reexport of Gemini native operation/result |
 | `lib/providers/adapters/geminiOperations.ts` | 276 | Actual public/Vertex image payload, auth selection and unchanged native response/error handling |
