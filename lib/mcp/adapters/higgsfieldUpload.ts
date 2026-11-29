@@ -24,21 +24,34 @@ function providerError(result: Record<string, unknown>): string | null {
   return typeof error === "string" && error ? error.slice(0, 120) : null;
 }
 
-/** Upload a validated local file; returns the higgsfield media_id for medias[].value. */
-export async function uploadLocalMediaToHiggsfield(
+export interface HiggsfieldBufferUploadOptions {
+  filename: string;
+  mimeType: string;
+  maxBytes?: number | undefined;
+  signal?: AbortSignal | undefined;
+  fetchImpl?: typeof fetch | undefined;
+  assertTarget?: ((url: URL) => Promise<void>) | undefined;
+}
+
+function uploadSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(180_000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+/** Upload an in-memory buffer; returns the higgsfield media_id for medias[].value. */
+export async function uploadBufferToHiggsfield(
   manager: McpConnectionManager,
-  filePath: string,
-  options: { fileName: string; mimeType: string; maxBytes?: number },
+  bytes: Uint8Array,
+  options: HiggsfieldBufferUploadOptions,
 ): Promise<string> {
-  const bytes = await readFile(filePath);
   if (bytes.byteLength === 0) throw new Error("MCP_UPLOAD_EMPTY");
   if (bytes.byteLength > (options.maxBytes ?? 100 * 1024 * 1024)) throw new Error("MCP_UPLOAD_TOO_LARGE");
 
   const type = mediaTypeFor(options.mimeType);
-  const init = await manager.callTool("higgsfield", "media_upload", {
-    filename: options.fileName,
-    content_type: options.mimeType,
-  });
+  const initArgs = { filename: options.filename, content_type: options.mimeType };
+  const init = options.signal
+    ? await manager.callTool("higgsfield", "media_upload", initArgs, { signal: options.signal })
+    : await manager.callTool("higgsfield", "media_upload", initArgs);
   const uploads = structuredOf(init).uploads;
   const slot = Array.isArray(uploads) ? uploads[0] as Record<string, unknown> | undefined : undefined;
   const uploadUrl = typeof slot?.upload_url === "string" ? slot.upload_url : null;
@@ -51,17 +64,23 @@ export async function uploadLocalMediaToHiggsfield(
   // Same public-HTTPS/IP validation as downloads — hostile MCP output must not
   // redirect local media elsewhere.
   const target = new URL(uploadUrl);
-  await assertPublicHttps(target);
-  const response = await fetch(target, {
+  await (options.assertTarget ?? assertPublicHttps)(target);
+  const body: Uint8Array<ArrayBuffer> = bytes.buffer instanceof ArrayBuffer
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : new Uint8Array(bytes);
+  const response = await (options.fetchImpl ?? fetch)(target, {
     method: "PUT",
     redirect: "error",
-    body: bytes,
+    body,
     headers: { "content-type": options.mimeType, "content-length": String(bytes.byteLength) },
-    signal: AbortSignal.timeout(180_000),
+    signal: uploadSignal(options.signal),
   });
   if (!response.ok) throw new Error(`MCP_UPLOAD_PUT_FAILED:${response.status}`);
 
-  const confirmed = await manager.callTool("higgsfield", "media_confirm", { type, media_id: mediaId });
+  const confirmArgs = { type, media_id: mediaId };
+  const confirmed = options.signal
+    ? await manager.callTool("higgsfield", "media_confirm", confirmArgs, { signal: options.signal })
+    : await manager.callTool("higgsfield", "media_confirm", confirmArgs);
   const confirmError = providerError(confirmed);
   if (confirmError) throw new Error(`MCP_UPLOAD_CONFIRM_FAILED:${confirmError}`);
   const results = structuredOf(confirmed).results;
@@ -70,6 +89,20 @@ export async function uploadLocalMediaToHiggsfield(
     : undefined;
   if (typeof confirmedId !== "string" || !confirmedId) throw new Error("MCP_UPLOAD_CONFIRM_INVALID");
   return confirmedId;
+}
+
+/** Upload a validated local file; returns the higgsfield media_id for medias[].value. */
+export async function uploadLocalMediaToHiggsfield(
+  manager: McpConnectionManager,
+  filePath: string,
+  options: { fileName: string; mimeType: string; maxBytes?: number },
+): Promise<string> {
+  const bytes = await readFile(filePath);
+  return uploadBufferToHiggsfield(manager, bytes, {
+    filename: options.fileName,
+    mimeType: options.mimeType,
+    ...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
+  });
 }
 
 /** Import a public https URL into a higgsfield media_id via media_import_url. */

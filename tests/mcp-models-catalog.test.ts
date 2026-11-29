@@ -2,7 +2,11 @@
 // read-only single-tool guard, cache, and abort/timeout threading.
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runwayAdapter } from "../lib/mcp/adapters/runway.js";
+import { supportsHiggsfieldVideoReference } from "../lib/mcp/adapters/higgsfield.js";
 import {
   clearModelsCatalogCache,
   getProviderModels,
@@ -167,5 +171,70 @@ describe("getProviderModels", () => {
     await getProviderModels("higgsfield", caller, { signal: controller.signal });
     assert.ok(calls.length >= 2);
     for (const call of calls) assert.equal(call.options?.signal, controller.signal);
+  });
+
+  it("discovers new runway enum models from local snapshot and syncs adapter validation", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "ima2-runway-snap-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    writeFileSync(join(dir, "runway.json"), JSON.stringify({
+      provenance: {
+        provider: "runway",
+        endpoint: "https://mcp.runwayml.com/mcp",
+        fetchedAt: "2026-11-29T00:00:00.000Z",
+        entitlementTag: "user-oauth-account",
+        originalHash: "sha256:a",
+        sanitizedHash: "sha256:b",
+      },
+      tools: [
+        {
+          name: "generate_image",
+          inputSchema: { type: "object", properties: { model: { type: "string", enum: ["nano-banana-pro", "nano-banana-2"] } } },
+        },
+        {
+          name: "generate_video",
+          inputSchema: {
+            type: "object",
+            properties: {
+              model: { type: "string", enum: ["seedance-2", "seedance-2.5"] },
+              duration: { type: "number" },
+              resolution: { type: "string" },
+              generateAudio: { type: "boolean" },
+            },
+          },
+        },
+      ],
+    }));
+
+    const { caller, calls } = makeCaller({});
+    const models = await getProviderModels("runway", caller, { snapshotDir: dir });
+    assert.equal(calls.length, 0);
+    assert.ok(models.image.some((m) => m.id === "nano-banana-2"));
+    assert.ok(models.video.some((m) => m.id === "seedance-2.5"));
+    const plan = runwayAdapter.buildGenerateCall({ kind: "video", prompt: "pan", model: "seedance-2.5" });
+    assert.equal(plan.args.model, "seedance-2.5");
+    assert.throws(() => runwayAdapter.buildGenerateCall({ kind: "video", prompt: "x", model: "sora-99" }), /MCP_MODEL_UNSUPPORTED/);
+
+    clearModelsCatalogCache("runway");
+    assert.throws(() => runwayAdapter.buildGenerateCall({ kind: "video", prompt: "x", model: "seedance-2.5" }), /MCP_MODEL_UNSUPPORTED/);
+  });
+
+  it("supports per-provider cache clearing and syncs discovered higgsfield video roles", async () => {
+    const hf = makeCaller({
+      image: [page([{ id: "soul_2" }])],
+      video: [page([{ id: "aurora_v2v", medias: [{ roles: ["video"] }] } as never])],
+    });
+    await getProviderModels("higgsfield", hf.caller);
+    assert.equal(supportsHiggsfieldVideoReference("aurora_v2v"), true);
+
+    // Clearing runway only must leave higgsfield cache intact.
+    clearModelsCatalogCache("runway");
+    await getProviderModels("higgsfield", hf.caller);
+    assert.equal(hf.calls.length, 2);
+
+    // Clearing higgsfield invalidates its cache and discovered video roles.
+    clearModelsCatalogCache("higgsfield");
+    assert.equal(supportsHiggsfieldVideoReference("aurora_v2v"), false);
+    await getProviderModels("higgsfield", hf.caller);
+    assert.equal(hf.calls.length, 4);
   });
 });

@@ -58,13 +58,116 @@ export const RUNWAY_MODEL_CATALOG: Record<"image" | "video", McpModelEntry[]> = 
 
 const IMAGE_MODELS = RUNWAY_MODEL_CATALOG.image.map((entry) => entry.id);
 const VIDEO_MODELS = RUNWAY_MODEL_CATALOG.video.map((entry) => entry.id);
+const DEFAULT_IMAGE_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
+const DEFAULT_VIDEO_RATIOS = ["16:9", "9:16", "1:1"];
 const DEFAULT_MODEL = { image: "nano-banana-pro", video: "seedance-2" } as const;
 const DEFAULT_RATIONALE = "ima2 local studio: user-initiated generation via the ima2 pipeline.";
 const TASK_ID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
 
+export type RunwayToolLike = { name?: unknown; inputSchema?: unknown } | Record<string, unknown>;
+
+const discoveredCatalog: Record<"image" | "video", Map<string, McpModelEntry>> = { image: new Map(), video: new Map() };
+
+function cloneRunwayEntry(entry: McpModelEntry): McpModelEntry {
+  return {
+    ...entry,
+    capabilities: {
+      ...entry.capabilities,
+      aspectRatios: [...entry.capabilities.aspectRatios],
+      parameters: entry.capabilities.parameters.map((p) => ({ ...p, ...(p.options ? { options: [...p.options] } : {}) })),
+      inputRoles: [...entry.capabilities.inputRoles],
+    },
+  };
+}
+
+function labelFromModelId(id: string): string {
+  return id.split(/[-_]+/).filter(Boolean)
+    .map((p) => (p.toLowerCase() === "gpt" ? "GPT" : p.charAt(0).toUpperCase() + p.slice(1)))
+    .join(" ") || id;
+}
+
+function schemaProperties(tool: RunwayToolLike | undefined): Record<string, unknown> {
+  const schema = tool && typeof tool === "object" ? (tool as { inputSchema?: unknown }).inputSchema : undefined;
+  const props = schema && typeof schema === "object" ? (schema as { properties?: unknown }).properties : undefined;
+  return props && typeof props === "object" && !Array.isArray(props) ? (props as Record<string, unknown>) : {};
+}
+
+function enumStrings(prop: unknown, maxLength = 128): string[] {
+  const raw = prop && typeof prop === "object" ? (prop as { enum?: unknown }).enum : undefined;
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.slice(0, 100).filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= maxLength))];
+}
+
+function extractVideoSchemaParams(props: Record<string, unknown>): McpModelParameter[] {
+  const params: McpModelParameter[] = [];
+  if (props.duration && typeof props.duration === "object") {
+    const r = props.duration as Record<string, unknown>;
+    const nums = Array.isArray(r.enum) ? r.enum.filter((v): v is number => typeof v === "number" && Number.isFinite(v)).slice(0, 50) : [];
+    const min = typeof r.minimum === "number" && Number.isFinite(r.minimum) ? r.minimum : undefined;
+    const max = typeof r.maximum === "number" && Number.isFinite(r.maximum) ? r.maximum : undefined;
+    params.push({
+      name: "duration", type: "number", description: "Output duration in seconds.",
+      ...(nums.length > 0 ? { options: nums } : {}), ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}),
+    });
+  }
+  if (props.resolution && typeof props.resolution === "object") {
+    const opts = enumStrings(props.resolution, 32);
+    params.push({ name: "resolution", type: "string", description: "Output resolution override.", ...(opts.length > 0 ? { options: opts } : {}) });
+  }
+  if (props.generateAudio && typeof props.generateAudio === "object") params.push(audioParameter());
+  return params;
+}
+
+function synthesizeDiscoveredEntry(kind: "image" | "video", id: string, props: Record<string, unknown>): McpModelEntry {
+  const schemaRatios = enumStrings(props.ratio, 24);
+  return {
+    id,
+    label: labelFromModelId(id),
+    capabilities: {
+      source: "provider-declared",
+      aspectRatios: schemaRatios.length > 0 ? schemaRatios : [...(kind === "image" ? DEFAULT_IMAGE_RATIOS : DEFAULT_VIDEO_RATIOS)],
+      parameters: kind === "video" ? extractVideoSchemaParams(props) : [],
+      inputRoles: kind === "image" ? ["text", "image_references"] : ["text", "start_image", "end_image"],
+    },
+  };
+}
+
+/** Merges verified Runway contracts with any newer model enum IDs declared by live tools. */
+export function resolveRunwayCatalogFromTools(tools?: ReadonlyArray<RunwayToolLike>): Record<"image" | "video", McpModelEntry[]> {
+  const image = RUNWAY_MODEL_CATALOG.image.map(cloneRunwayEntry);
+  const video = RUNWAY_MODEL_CATALOG.video.map(cloneRunwayEntry);
+  if (!tools?.length) return { image, video };
+  for (const [kind, toolName, list] of [["image", "generate_image", image] as const, ["video", "generate_video", video] as const]) {
+    const props = schemaProperties(tools.find((e) => e && typeof e === "object" && (e as { name?: unknown }).name === toolName));
+    const known = new Set(list.map((entry) => entry.id));
+    for (const id of enumStrings(props.model, 128)) {
+      if (!known.has(id)) { known.add(id); list.push(synthesizeDiscoveredEntry(kind, id, props)); }
+    }
+  }
+  return { image, video };
+}
+
+/** Registers newly discovered Runway enum models so buildGenerateCall accepts them. */
+export function registerDiscoveredRunwayModels(models: Record<"image" | "video", readonly McpModelEntry[]>): void {
+  clearDiscoveredRunwayModels();
+  for (const kind of ["image", "video"] as const) {
+    const verified = new Set(RUNWAY_MODEL_CATALOG[kind].map((entry) => entry.id));
+    for (const entry of models[kind]) {
+      if (!verified.has(entry.id)) discoveredCatalog[kind].set(entry.id, cloneRunwayEntry(entry));
+    }
+  }
+}
+
+/** Clears live-discovered Runway enum models (for cache invalidation and test isolation). */
+export function clearDiscoveredRunwayModels(): void {
+  discoveredCatalog.image.clear();
+  discoveredCatalog.video.clear();
+}
+
 function modelEntry(request: MediaJobRequest): McpModelEntry {
   const model = request.model ?? DEFAULT_MODEL[request.kind];
-  const entry = RUNWAY_MODEL_CATALOG[request.kind].find((candidate) => candidate.id === model);
+  const entry = RUNWAY_MODEL_CATALOG[request.kind].find((candidate) => candidate.id === model)
+    ?? discoveredCatalog[request.kind].get(model);
   if (!entry) throw new Error(`MCP_MODEL_UNSUPPORTED:${model}`);
   return entry;
 }
@@ -355,7 +458,12 @@ export function buildMultishotCall(input: {
 
 export const runwayAdapter: MediaProviderAdapter = {
   provider: "runway",
-  models: { image: IMAGE_MODELS, video: VIDEO_MODELS },
+  get models() {
+    return {
+      image: [...IMAGE_MODELS, ...discoveredCatalog.image.keys()],
+      video: [...VIDEO_MODELS, ...discoveredCatalog.video.keys()],
+    };
+  },
   executable: true,
   buildGenerateCall,
   parseTaskId,
