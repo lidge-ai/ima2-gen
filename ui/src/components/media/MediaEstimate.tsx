@@ -30,7 +30,7 @@ export function MediaEstimate({ route, selection }: { route: MediaRoute; selecti
   return (
     <div className="cost-estimate media-estimate" role="status">
       <span>{t("mediaPicker.estimate.label")}</span>
-      <span className="price">{amount ?? (quote.state === "pending" ? t("mediaPicker.estimate.pending") : quote.state === "local" ? t("mediaPicker.localFree") : quote.state === "unpriced" ? t("mediaPicker.noPrice") : quote.state === "usage" ? t("mediaPicker.estimate.usage") : t("mediaPicker.estimate.unknown"))}</span>
+      <span className="price">{amount ?? (quote.state === "pending" ? t("mediaPicker.estimate.pending") : quote.state === "local" ? t("mediaPicker.localFree") : quote.state === "account" ? t("mediaPicker.accountCredits") : quote.state === "unpriced" ? t("mediaPicker.noPrice") : quote.state === "usage" ? t("mediaPicker.estimate.usage") : t("mediaPicker.estimate.unknown"))}</span>
       {quote.state === "exact" || quote.state === "from" ? (
         <small>{quote.unit === "second" ? t("mediaPicker.estimate.basisSeconds", { n: quote.quantity, price: unitPrice(quote.price, t) })
           : quote.unit === "minute" ? t("mediaPicker.estimate.basisSeconds", { n: Math.round(quote.quantity * 60_000) / 1000, price: unitPrice(quote.price, t) })
@@ -43,6 +43,7 @@ export function MediaEstimate({ route, selection }: { route: MediaRoute; selecti
       {quote.state === "usage" ? <small className="media-estimate__note">{t("mediaPicker.estimate.usageNote", { provider: route.label, unit: usageUnit(quote.unit, t) })}</small> : null}
       {quote.state === "unpriced" ? <small className="media-estimate__note">{t("mediaPicker.estimate.unpricedNote", { provider: route.label })}</small> : null}
       {quote.state === "local" ? <small className="media-estimate__note">{t("mediaPicker.estimate.localNote", { provider: route.label })}</small> : null}
+      {quote.state === "account" ? <small className="media-estimate__note">{t("mediaPicker.estimate.accountNote", { provider: route.label })}</small> : null}
     </div>
   );
 }

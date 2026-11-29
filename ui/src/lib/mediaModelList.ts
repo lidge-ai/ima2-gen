@@ -63,6 +63,14 @@ export function modelFacts(model: MediaModel, task?: string): ModelFacts {
   };
 }
 
+/** True when every active route for this model is an MCP account route (billed to account credits). */
+export function isMcpOnlyModel(model: MediaModel, task?: string): boolean {
+  const candidates = candidateRoutes(model, task);
+  const running = autoRoute(model, task);
+  const routes = running ? [running] : candidates;
+  return routes.length > 0 && routes.every((route) => route.route === "mcp");
+}
+
 export type ModelFeature = "mine" | "audio" | "sharp" | "long";
 export type ModelSort = "catalog" | "price" | "resolution" | "duration";
 /** "Sharp" means 1080p for video and 2K for images; sound has no resolution. */
