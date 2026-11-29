@@ -1,6 +1,7 @@
 import type { MediaModelSpec, MediaSubmitRequest, MediaTask } from "./contract.js";
 import { MediaJobError } from "./errors.js";
 import type { MediaInputRef } from "./inputs.js";
+import { MEDIA_ROUTING_POLICIES, parseMediaRoutingPolicy, type MediaRoutingPolicy } from "./registry.js";
 
 export const MEDIA_TASKS: readonly MediaTask[] = [
   "text-to-image", "image-to-image", "image-upscale", "image-vectorize", "image-segment",
@@ -13,6 +14,7 @@ export const MEDIA_TASKS: readonly MediaTask[] = [
 import { MASK_CONVENTIONS, assertMaskConvention, type MaskConvention } from "./maskConvention.js";
 export interface MediaJobBody extends Omit<MediaSubmitRequest, "inputs"> {
   adapter?: string;
+  policy?: MediaRoutingPolicy;
   inputs: readonly MediaInputRef[];
 }
 
@@ -57,6 +59,13 @@ function maskConvention(value: unknown): MaskConvention | undefined {
   return value as MaskConvention;
 }
 
+function routingPolicy(value: unknown): MediaRoutingPolicy | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const parsed = parseMediaRoutingPolicy(value);
+  if (!parsed) throw invalid(`policy must be one of: ${MEDIA_ROUTING_POLICIES.join(", ")}`);
+  return parsed;
+}
+
 /** Shape checks only; model-specific limits are checked by validateAgainstSpec. */
 export function parseMediaJobBody(raw: unknown): MediaJobBody {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid("Body must be a JSON object");
@@ -71,6 +80,7 @@ export function parseMediaJobBody(raw: unknown): MediaJobBody {
     model,
     task: task as MediaTask,
     adapter: optString(body, "adapter"),
+    policy: routingPolicy(body.policy),
     prompt: optString(body, "prompt", MAX_PROMPT_CHARS),
     negativePrompt: optString(body, "negativePrompt", MAX_PROMPT_CHARS),
     durationSec: optNumber(body, "durationSec"),

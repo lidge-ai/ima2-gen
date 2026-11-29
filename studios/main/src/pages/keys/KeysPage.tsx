@@ -5,6 +5,7 @@ import type { Catalog, KeyStatus } from "@ima2/studio-kit";
 import { useStudio, useStudioApi } from "../../studio/context.tsx";
 import { McpProviderRow } from "./McpProviderRow.tsx";
 import { ProviderRow } from "./ProviderRow.tsx";
+import { RoutingPolicyCard } from "./RoutingPolicyCard.tsx";
 import { SessionProviderRow } from "./SessionProviderRow.tsx";
 import "../../styles/keys.css";
 
@@ -151,6 +152,7 @@ export function KeysPage({ focus }: { focus?: string }) {
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
       </header>
+      <RoutingPolicyCard catalogPolicy={catalog.routingPolicy} />
       <ProviderGroups
         catalog={catalog}
         statuses={storeKeys.length ? storeKeys : initialKeys}

@@ -3,7 +3,9 @@
  * routes/history.ts, routes/keys.ts). Only adapt.ts reads these; the rest of
  * the kit and every studio work with the UI-facing types in types.ts.
  */
-import type { MediaKind, MediaModelSpec, MediaPrice, MediaProviderError, MediaTask, WorkflowCredit, WorkflowText } from "./types.ts";
+import type {
+  MediaKind, MediaModelSpec, MediaPrice, MediaProviderError, MediaRoutingPolicy, MediaRoutingPolicySource, MediaTask, WorkflowCredit, WorkflowText,
+} from "./types.ts";
 
 export interface WireLogo {
   id: string;
@@ -101,6 +103,13 @@ export interface WireAdapter {
 export interface WireCatalog {
   models: readonly WireModel[];
   adapters: readonly WireAdapter[];
+  routingPolicy?: MediaRoutingPolicy;
+}
+
+export interface WireRoutingPolicy {
+  policy: MediaRoutingPolicy;
+  source: MediaRoutingPolicySource;
+  choices: readonly MediaRoutingPolicy[];
 }
 
 export interface WireInput {

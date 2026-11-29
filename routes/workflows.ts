@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { join } from "node:path";
 import { MediaJobError } from "../lib/providers/media/errors.js";
 import { resolveMediaRefPath } from "../lib/providers/media/inputs.js";
+import { loadRoutingPolicy } from "../lib/providers/media/registry.js";
 import type { MediaRunnerDeps } from "../lib/providers/media/runner.js";
 import { createWorkflowGateway } from "../lib/providers/media/workflowGateway.js";
 import { launchWorkflowJob } from "../lib/providers/media/workflowJob.js";
@@ -64,7 +65,11 @@ export function registerWorkflowRoutes(app: Express, ctxRaw: RouteRuntimeContext
   const local = options.local ?? createFfmpegLocalOps();
   const planText = options.planText ?? createOAuthPlanText(ctx);
   const sessionRoutes = options.sessionRoutes ?? workflowSessionRoutes(ctx);
-  const engineDeps = async (d: MediaRunnerDeps): Promise<WorkflowDeps> => ({ gateway: await createWorkflowGateway(d, { planText, sessionRoutes }), local, allowedRoots: [d.inputsDir, d.generatedDir] });
+  const gatewayFor = async (d: MediaRunnerDeps) => {
+    const { policy } = await loadRoutingPolicy(d.configFile, d.env ?? process.env);
+    return createWorkflowGateway(d, { planText, sessionRoutes, policy });
+  };
+  const engineDeps = async (d: MediaRunnerDeps): Promise<WorkflowDeps> => ({ gateway: await gatewayFor(d), local, allowedRoots: [d.inputsDir, d.generatedDir] });
   const find = (id: string) => {
     const def = workflows.find((w) => w.id === id);
     if (!def) throw new WorkflowError("WORKFLOW_UNKNOWN", `Unknown workflow: ${id}`, { status: 404, category: "not-found" });
@@ -80,7 +85,7 @@ export function registerWorkflowRoutes(app: Express, ctxRaw: RouteRuntimeContext
   };
 
   app.get("/api/workflows", async (_req: Request, res: Response) => {
-    const gateway = await createWorkflowGateway(deps(), { planText, sessionRoutes });
+    const gateway = await gatewayFor(deps());
     res.json({ workflows: workflows.map((w) => describeWorkflow(w, gateway)) });
   });
 

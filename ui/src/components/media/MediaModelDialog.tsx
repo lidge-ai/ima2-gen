@@ -161,8 +161,8 @@ export function MediaModelDialog() {
   const changeKind = (next: ClassicKind) => { setKind(next); setTask(inferTask(next, references)); setNarrowing(WIDE); };
   const pick = (model: MediaModel) => {
     // For sound, the route that runs must be of the kind picked: a model can read aloud on one route and not on another.
-    const fits = kind === "audio" ? candidateRoutes(model, task).filter((route) => audioUse(route, task) === use) : null;
-    const resolved = resolveRoute(fits ? { ...model, routes: fits } : model, { routeMode: "auto", task });
+    const fits = kind === "audio" ? candidateRoutes(model, task, catalog.routingPolicy).filter((route) => audioUse(route, task) === use) : null;
+    const resolved = resolveRoute(fits ? { ...model, routes: fits } : model, { routeMode: "auto", task }, catalog.routingPolicy);
     if (!resolved) return;
     const previous = selection && selection.kind === model.kind ? selection : null;
     const { selection: next, adjusted } = reconcileSelection(model, resolved.route, task, previous, "auto");

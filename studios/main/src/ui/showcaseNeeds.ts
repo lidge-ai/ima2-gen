@@ -1,4 +1,4 @@
-import type { Catalog, CatalogModel, KeyStatus, ShowcaseItem, WorkflowDef } from "@ima2/studio-kit";
+import { chooseRoute, type Catalog, type CatalogModel, type KeyStatus, type ShowcaseItem, type WorkflowDef } from "@ima2/studio-kit";
 import { href } from "../router.ts";
 
 /** Subscription sessions appear beside key vocabularies; they are sign-ins, never keys. */
@@ -17,12 +17,13 @@ function keyNeed(provider: Catalog["providers"][number], ready: boolean): Need {
   return { id: provider.id, label: provider.label, signIn: false, ready, href: href("keys", { focus: provider.keyVocabulary }) };
 }
 
-/** A model needs one key; prefer the route the server would use, else a direct maker route. */
+/** A model needs one key; prefer the route the server would use under the active routing policy. */
 function modelNeed(model: CatalogModel | undefined, catalog: Catalog, ready: boolean): Need | null {
   if (!model) return null;
+  const chosen = chooseRoute(model, undefined, undefined, catalog.routingPolicy);
   const route =
     model.routes.find((r) => r.providerId === model.defaultRoute) ??
-    model.routes.find((r) => r.route === "direct") ??
+    (chosen.kind !== "unavailable" ? chosen.route : undefined) ??
     model.routes[0];
   const provider = route && catalog.providers.find((p) => p.id === route.providerId);
   return provider ? keyNeed(provider, ready) : null;

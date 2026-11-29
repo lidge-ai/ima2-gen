@@ -1,6 +1,9 @@
 import type { MediaModel, MediaPrice, MediaRoute } from "./mediaCatalog";
 import { routeTasks } from "./mediaTasks";
 
+export const MEDIA_ROUTING_POLICIES = ["direct-first", "cheapest", "subscription-first"] as const;
+export type MediaRoutingPolicy = (typeof MEDIA_ROUTING_POLICIES)[number];
+
 /** Lowest published price of a route, in the unit this kind of model is normally sold by when one is listed. */
 export function lowestPrice(route: Pick<MediaRoute, "pricing">, kind: MediaModel["kind"]): MediaPrice | null {
   const unit = kind === "image" ? "image" : "second";
@@ -12,20 +15,42 @@ function supports(route: MediaRoute, task?: string): boolean {
   return !task || (routeTasks(route) as string[]).includes(task);
 }
 
-/** Direct routes first, then the lowest published price; routes without a published price last. */
-function byPreference(kind: MediaModel["kind"]) {
+/** Order matching server preferredCandidate for all three routing policies. */
+function byPreference(kind: MediaModel["kind"], policy: MediaRoutingPolicy = "direct-first") {
   const usd = (route: MediaRoute) => lowestPrice(route, kind)?.usd ?? Number.POSITIVE_INFINITY;
-  return (a: MediaRoute, b: MediaRoute) => Number(b.route === "direct") - Number(a.route === "direct") || usd(a) - usd(b);
+  const comparePrice = (a: MediaRoute, b: MediaRoute) => {
+    const ua = usd(a);
+    const ub = usd(b);
+    if (ua !== ub) return ua - ub;
+    if (Number.isFinite(ua)) return Number(b.route === "direct") - Number(a.route === "direct");
+    return 0;
+  };
+  if (policy === "cheapest") return comparePrice;
+  if (policy === "subscription-first") {
+    const tier = (route: MediaRoute) => (route.route === "session" ? 0 : route.route === "mcp" ? 1 : 2);
+    return (a: MediaRoute, b: MediaRoute) => {
+      const ta = tier(a);
+      const tb = tier(b);
+      if (ta !== tb) return ta - tb;
+      return ta < 2 ? 0 : comparePrice(a, b);
+    };
+  }
+  return (a: MediaRoute, b: MediaRoute) => {
+    const da = a.route === "direct";
+    const db = b.route === "direct";
+    if (da !== db) return da ? -1 : 1;
+    return da ? 0 : comparePrice(a, b);
+  };
 }
 
 /** Every route that can do the task, in the order the automatic choice considers them. */
-export function candidateRoutes(model: MediaModel, task?: string): MediaRoute[] {
-  return model.routes.filter((route) => supports(route, task)).sort(byPreference(model.kind));
+export function candidateRoutes(model: MediaModel, task?: string, policy: MediaRoutingPolicy = "direct-first"): MediaRoute[] {
+  return model.routes.filter((route) => supports(route, task)).sort(byPreference(model.kind, policy));
 }
 
-/** The route "Automatic" runs: a keyed direct route, otherwise the keyed aggregator with the lowest published price. */
-export function autoRoute(model: MediaModel, task?: string): MediaRoute | undefined {
-  return candidateRoutes(model, task).find((route) => route.hasKey);
+/** The route "Automatic" runs under the active routing policy. */
+export function autoRoute(model: MediaModel, task?: string, policy: MediaRoutingPolicy = "direct-first"): MediaRoute | undefined {
+  return candidateRoutes(model, task, policy).find((route) => route.hasKey);
 }
 
 export interface ResolvedRoute {
@@ -39,14 +64,18 @@ export interface ResolvedRoute {
  * for another one. Automatic never falls to a keyless route silently: with no key anywhere it names
  * the route to add a key for.
  */
-export function resolveRoute(model: MediaModel, selection: { adapter?: string; routeMode?: "auto" | "pinned"; task?: string }): ResolvedRoute | undefined {
+export function resolveRoute(
+  model: MediaModel,
+  selection: { adapter?: string; routeMode?: "auto" | "pinned"; task?: string },
+  policy: MediaRoutingPolicy = "direct-first",
+): ResolvedRoute | undefined {
   if (selection.routeMode !== "auto" && selection.adapter) {
     const pinned = model.routes.find((route) => route.adapter === selection.adapter);
     if (pinned && supports(pinned, selection.task)) return { route: pinned, state: pinned.hasKey ? "pinned" : "needs-key" };
   }
-  const keyed = autoRoute(model, selection.task);
+  const keyed = autoRoute(model, selection.task, policy);
   if (keyed) return { route: keyed, state: "auto" };
-  const first = candidateRoutes(model, selection.task)[0];
+  const first = candidateRoutes(model, selection.task, policy)[0];
   return first ? { route: first, state: "needs-key" } : undefined;
 }
 

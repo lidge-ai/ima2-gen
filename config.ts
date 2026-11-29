@@ -114,6 +114,17 @@ function promptBuilderBackend(raw: string): PromptBuilderBackend {
     : "auto";
 }
 
+const MEDIA_ROUTING_POLICY_VALUES = ["direct-first", "cheapest", "subscription-first"] as const;
+type MediaRoutingPolicyConfig = (typeof MEDIA_ROUTING_POLICY_VALUES)[number];
+
+function pickMediaRoutingPolicy(envVal: Pickable, fileVal: Pickable): MediaRoutingPolicyConfig {
+  const fromEnv = typeof envVal === "string" ? envVal.trim() : "";
+  if ((MEDIA_ROUTING_POLICY_VALUES as readonly string[]).includes(fromEnv)) return fromEnv as MediaRoutingPolicyConfig;
+  const fromFile = typeof fileVal === "string" ? fileVal.trim() : "";
+  if ((MEDIA_ROUTING_POLICY_VALUES as readonly string[]).includes(fromFile)) return fromFile as MediaRoutingPolicyConfig;
+  return "direct-first";
+}
+
 const selectedPromptBuilderBackend = promptBuilderBackend(
   pickStr(env.IMA2_PROMPT_BUILDER_BACKEND, fileCfg.promptBuilder?.backend, "auto"),
 );
@@ -336,6 +347,9 @@ export const config = {
       .split(",").map((s: string) => s.trim()).filter(Boolean),
     tokenDir: pickStr(env.IMA2_MCP_TOKEN_DIR, fileCfg.mcp?.tokenDir, join(configDir, "mcp")),
     snapshotDir: pickStr(env.IMA2_MCP_SNAPSHOT_DIR, fileCfg.mcp?.snapshotDir, join(configDir, "mcp", "snapshots")),
+  },
+  media: {
+    routingPolicy: pickMediaRoutingPolicy(env.IMA2_MEDIA_ROUTING_POLICY, fileCfg.media?.routingPolicy),
   },
   storage: {
     configDir,

@@ -1,6 +1,6 @@
 import {
   chooseRoute, taskForm,
-  type Catalog, type CatalogModel, type CatalogRoute, type MediaOptionSpec, type MediaSubmitBody, type MediaTask, type MediaVoice, type RouteChoice,
+  type Catalog, type CatalogModel, type CatalogRoute, type MediaOptionSpec, type MediaRoutingPolicy, type MediaSubmitBody, type MediaTask, type MediaVoice, type RouteChoice,
 } from "@ima2/studio-kit";
 import { messages, tr } from "../../i18n.ts";
 import type { SlotValue } from "../../ui/UploadSlot.tsx";
@@ -72,9 +72,9 @@ export function defaultModel(catalog: Catalog, tool: AudioTool, requested?: stri
   return models.find((m) => m.id === requested) ?? models.find((m) => toolRoutes(m, tool).some((r) => r.keyConfigured)) ?? models[0];
 }
 
-export function chooseToolRoute(model: CatalogModel | undefined, state: AudioState): RouteChoice {
+export function chooseToolRoute(model: CatalogModel | undefined, state: AudioState, policy?: MediaRoutingPolicy): RouteChoice {
   if (!model) return { kind: "unavailable" };
-  return chooseRoute({ ...model, routes: toolRoutes(model, state.tool) }, state.provider || undefined);
+  return chooseRoute({ ...model, routes: toolRoutes(model, state.tool) }, state.provider || undefined, undefined, policy);
 }
 
 export interface LengthRange { minSec: number; maxSec: number; required: boolean }

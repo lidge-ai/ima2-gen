@@ -1,4 +1,4 @@
-import type { CatalogModel, CatalogRoute, MediaTask } from "./types.ts";
+import type { CatalogModel, CatalogRoute, MediaPrice, MediaRoutingPolicy, MediaTask, RouteKind } from "./types.ts";
 
 export type RouteChoice =
   | { kind: "chosen"; route: CatalogRoute }
@@ -6,29 +6,69 @@ export type RouteChoice =
   | { kind: "needs-key"; route: CatalogRoute; candidates: readonly CatalogRoute[] }
   | { kind: "unavailable" };
 
+/** Lowest published price of a route, in the unit this kind of model is normally sold by when one is listed. */
+export function lowestRoutePrice(route: { pricing: readonly MediaPrice[] }, kind: CatalogModel["kind"]): number {
+  const unit = kind === "image" ? "image" : "second";
+  const comparable = route.pricing.some((p) => p.unit === unit) ? route.pricing.filter((p) => p.unit === unit) : route.pricing;
+  return comparable.reduce((min, p) => Math.min(min, p.usd), Number.POSITIVE_INFINITY);
+}
+
+/** Comparator matching server preferredCandidate for all three routing policies. */
+export function compareRoutesByPolicy<T extends { route: RouteKind; pricing: readonly MediaPrice[] }>(
+  kind: CatalogModel["kind"],
+  policy: MediaRoutingPolicy = "direct-first",
+): (a: T, b: T) => number {
+  const usd = (r: T) => lowestRoutePrice(r, kind);
+  const comparePrice = (a: T, b: T) => {
+    const ua = usd(a);
+    const ub = usd(b);
+    if (ua !== ub) return ua - ub;
+    if (Number.isFinite(ua)) return Number(b.route === "direct") - Number(a.route === "direct");
+    return 0;
+  };
+  if (policy === "cheapest") return comparePrice;
+  if (policy === "subscription-first") {
+    const tier = (r: T) => (r.route === "session" ? 0 : r.route === "mcp" ? 1 : 2);
+    return (a, b) => {
+      const ta = tier(a);
+      const tb = tier(b);
+      if (ta !== tb) return ta - tb;
+      return ta < 2 ? 0 : comparePrice(a, b);
+    };
+  }
+  return (a, b) => {
+    const da = a.route === "direct";
+    const db = b.route === "direct";
+    if (da !== db) return da ? -1 : 1;
+    return da ? 0 : comparePrice(a, b);
+  };
+}
+
 /**
- * Route selection rule from the plan: an explicit choice wins, even without a
- * key (the UI then asks for that key). Otherwise the first keyed direct route,
- * then the first keyed aggregator. With no key anywhere, nothing runs: the UI
- * must ask for a key instead of silently picking a keyless route.
- *
- * With a task, only routes that serve it are considered: a route may serve fewer tasks than its model
- * lists, and a choice made for another task is dropped rather than sent somewhere that refuses it.
+ * Route selection rule: an explicit choice wins, even without a key (the UI then asks for that key).
+ * Otherwise, among keyed routes that serve the task, routes are ranked by `policy` (default "direct-first").
+ * With no key anywhere, nothing runs: the UI asks for a key instead of silently picking a keyless route.
  */
-export function chooseRoute(model: CatalogModel, chosenProviderId?: string, task?: MediaTask): RouteChoice {
+export function chooseRoute(
+  model: CatalogModel,
+  chosenProviderId?: string,
+  task?: MediaTask,
+  policy: MediaRoutingPolicy = "direct-first",
+): RouteChoice {
   const routes = task ? model.routes.filter((r) => !r.tasks || r.tasks.includes(task)) : model.routes;
   if (chosenProviderId) {
     const route = routes.find((r) => r.providerId === chosenProviderId);
     if (route)
       return route.keyConfigured ? { kind: "chosen", route } : { kind: "needs-key", route, candidates: [route] };
   }
-  const keyed = routes.filter((r) => r.keyConfigured);
-  const direct = keyed.find((r) => r.route === "direct");
-  const pick = direct ?? keyed[0];
+  const byPolicy = compareRoutesByPolicy<CatalogRoute>(model.kind, policy);
+  const keyed = routes.filter((r) => r.keyConfigured).sort(byPolicy);
+  const pick = keyed[0];
   if (pick) return { kind: "default", route: pick };
-  const first = routes[0];
+  const ordered = [...routes].sort(byPolicy);
+  const first = ordered[0];
   if (!first) return { kind: "unavailable" };
-  return { kind: "needs-key", route: first, candidates: routes };
+  return { kind: "needs-key", route: first, candidates: ordered };
 }
 
 export function modelHasKey(model: CatalogModel): boolean {

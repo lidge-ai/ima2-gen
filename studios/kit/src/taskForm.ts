@@ -4,7 +4,7 @@
  * draw the form, pick a route that has one, and price the job from the length of what was uploaded.
  */
 import { chooseRoute, type RouteChoice } from "./routing.ts";
-import type { CatalogModel, CatalogRoute, MediaInputRequirement, MediaInputRole, MediaOptionSpec, MediaTask } from "./types.ts";
+import type { CatalogModel, CatalogRoute, MediaInputRequirement, MediaInputRole, MediaOptionSpec, MediaRoutingPolicy, MediaTask } from "./types.ts";
 
 export const TALKING_TASKS = ["lipsync", "avatar", "dubbing", "subtitles"] as const satisfies readonly MediaTask[];
 export type TalkingTask = (typeof TALKING_TASKS)[number];
@@ -31,8 +31,8 @@ export function formRoutes(model: CatalogModel, task: MediaTask): CatalogRoute[]
 }
 
 /** chooseRoute, limited to the routes that declare a form for the task. */
-export function chooseFormRoute(model: CatalogModel, task: MediaTask, chosenProviderId?: string): RouteChoice {
-  return chooseRoute({ ...model, routes: formRoutes(model, task) }, chosenProviderId);
+export function chooseFormRoute(model: CatalogModel, task: MediaTask, chosenProviderId?: string, policy?: MediaRoutingPolicy): RouteChoice {
+  return chooseRoute({ ...model, routes: formRoutes(model, task) }, chosenProviderId, undefined, policy);
 }
 
 /**

@@ -113,3 +113,64 @@
   color: var(--danger, #ff9b9b);
   overflow-wrap: anywhere;
 }
+.routing-policy-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.routing-policy-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.routing-policy-head h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.routing-policy-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.routing-policy-btn {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  text-align: left;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.routing-policy-btn:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+.routing-policy-btn-active {
+  border-color: var(--text);
+  background: var(--surface);
+}
+.routing-policy-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.routing-policy-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.routing-policy-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+@media (max-width: 760px) {
+  .routing-policy-options {
+    grid-template-columns: 1fr;
+  }
+}

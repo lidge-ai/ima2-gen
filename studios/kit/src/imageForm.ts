@@ -5,7 +5,7 @@
  * image in a role the route takes, and sends only the fields the route takes.
  */
 import { chooseRoute, type RouteChoice } from "./routing.ts";
-import type { CatalogModel, CatalogRoute, MediaInputRequirement, MediaTask, MediaTaskFieldName, MediaTaskFields } from "./types.ts";
+import type { CatalogModel, CatalogRoute, MediaInputRequirement, MediaRoutingPolicy, MediaTask, MediaTaskFieldName, MediaTaskFields } from "./types.ts";
 
 export const IMAGE_TASKS = ["image-to-image", "image-upscale", "image-vectorize", "image-segment"] as const satisfies readonly MediaTask[];
 export type ImageTask = (typeof IMAGE_TASKS)[number];
@@ -65,6 +65,6 @@ export function imageRoutes(model: CatalogModel, task: ImageTask): CatalogRoute[
 }
 
 /** chooseRoute, limited to the routes that declare a form for the image task. */
-export function chooseImageRoute(model: CatalogModel, task: ImageTask, chosenProviderId?: string): RouteChoice {
-  return chooseRoute({ ...model, routes: imageRoutes(model, task) }, chosenProviderId);
+export function chooseImageRoute(model: CatalogModel, task: ImageTask, chosenProviderId?: string, policy?: MediaRoutingPolicy): RouteChoice {
+  return chooseRoute({ ...model, routes: imageRoutes(model, task) }, chosenProviderId, undefined, policy);
 }

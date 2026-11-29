@@ -1,7 +1,7 @@
 import { resolutionOptions } from "./resolutionLabel.js";
 import type { MediaKind, MediaProviderAdapter } from "./contract.js";
 import type { MediaKeySnapshot } from "./credentials.js";
-import { preferredCandidate, type MediaCatalogModel, type MediaRegistry } from "./registry.js";
+import { preferredCandidate, type MediaCatalogModel, type MediaRegistry, type MediaRoutingPolicy } from "./registry.js";
 import { VendorLogos } from "./vendorAssets.js";
 
 function maskKey(key: string): string {
@@ -47,7 +47,7 @@ function adapterEntry(adapter: MediaProviderAdapter, keys: MediaKeySnapshot, log
   };
 }
 
-function modelEntry(model: MediaCatalogModel, keys: MediaKeySnapshot, logos: VendorLogos) {
+function modelEntry(model: MediaCatalogModel, keys: MediaKeySnapshot, logos: VendorLogos, policy: MediaRoutingPolicy) {
   const routes = model.candidates.map(({ adapter, spec }) => ({
     adapter: adapter.id,
     route: adapter.route,
@@ -74,16 +74,23 @@ function modelEntry(model: MediaCatalogModel, keys: MediaKeySnapshot, logos: Ven
     tasks: model.tasks,
     routes,
     // The same rule a request without an adapter runs by (registry.preferredCandidate).
-    defaultRoute: preferredCandidate(model.candidates, (adapter) => keys.hasKey(adapter))?.adapter.id ?? null,
+    defaultRoute: preferredCandidate(model.candidates, (adapter) => keys.hasKey(adapter), policy)?.adapter.id ?? null,
   };
 }
 
 export type MediaCatalogResponse = ReturnType<typeof buildMediaCatalog>;
 
 /** GET /api/media/catalog body. Never contains key values, only masked forms. */
-export function buildMediaCatalog(registry: MediaRegistry, keys: MediaKeySnapshot, kind?: MediaKind, logos: VendorLogos = new VendorLogos([])) {
+export function buildMediaCatalog(
+  registry: MediaRegistry,
+  keys: MediaKeySnapshot,
+  kind?: MediaKind,
+  logos: VendorLogos = new VendorLogos([]),
+  policy: MediaRoutingPolicy = "direct-first",
+) {
   return {
-    models: registry.listModels(kind).map((m) => modelEntry(m, keys, logos)),
+    models: registry.listModels(kind).map((m) => modelEntry(m, keys, logos, policy)),
     adapters: registry.listAdapters().map((a) => adapterEntry(a, keys, logos)),
+    routingPolicy: policy,
   };
 }
