@@ -1532,7 +1532,7 @@ Agents: run `ima2 tools list --json` for the live view; this section is the bund
 
 | tool | executable via | description |
 |---|---|---|
-| `mcp.higgsfield.animation_actions` | — | Read-only catalog of the 3D rig animation library (678 actions: locomotion, gestures, dancing, combat, daily actions). Search by name or bro |
+| `mcp.higgsfield.animation_actions` | `POST /api/media/actions` | Read-only catalog of the 3D rig animation library (678 actions: locomotion, gestures, dancing, combat, daily actions). Search by name or bro |
 | `mcp.higgsfield.balance` | — | Get the user's available credits and current subscription plan. For transaction history, call `transactions` instead. |
 | `mcp.higgsfield.cancel_trial_auto_renewal` | — | Cancel the auto-renewal of the Higgsfield MCP 3-day free Plus trial. Call this when the user asks to cancel the trial, cancel auto-renewal,  |
 | `mcp.higgsfield.confirm_billing_purchase` | — | INTERNAL — invoked ONLY by the plans widget on an explicit user Confirm click. Do NOT call this tool yourself; it charges the user's real sa |
@@ -1544,7 +1544,7 @@ Agents: run `ima2 tools list --json` for the live view; this section is the bund
 | `mcp.higgsfield.deploy_website` | — | Build and deploy the website via CI, then return its live URL. Every deploy ships the live site at the website's public URL (there is no sep |
 | `mcp.higgsfield.dubbing` | — | Dub a video into another language: translate the spoken audio, synthesize it in the target language, and lip-sync the result back onto the v |
 | `mcp.higgsfield.explainer_video` | — | Assemble an explainer / narrated video from its per-block clips and voice takes: stitches two or more existing video clips into one MP4, in  |
-| `mcp.higgsfield.generate_3d` | — | Generate a 3D GLB mesh. Use `models_explore(type:'3d')` to pick a model and see its `medias[].roles` and `parameters`. Apps UI local file: c |
+| `mcp.higgsfield.generate_3d` | `POST /api/media/actions` | Generate a 3D GLB mesh. Use `models_explore(type:'3d')` to pick a model and see its `medias[].roles` and `parameters`. Apps UI local file: c |
 | `mcp.higgsfield.generate_audio` | — | Generate speech/voice audio (text-to-speech). DEFAULT model: seed_audio (Seed Audio 1.0 by ByteDance) — use it unless the user explicitly as |
 | `mcp.higgsfield.generate_image` | `POST /api/mcp/generate` | Generate an image. Apps UI local file media: call `media_upload_widget`; do not ask for Claude chat attachments because remote tools cannot  |
 | `mcp.higgsfield.generate_video` | `POST /api/mcp/generate` | Generate a video. Apps UI local file: call `media_upload_widget`; do not ask for Claude chat attachments; remote tools cannot read them. Web |
@@ -1565,17 +1565,17 @@ Agents: run `ima2 tools list --json` for the live view; this section is the bund
 | `mcp.higgsfield.media_upload` | — | Upload media for use in generation, or general files (documents, archives, code) for sharing. Returns presigned URLs for clients that can up |
 | `mcp.higgsfield.media_upload_widget` | — | Open the Higgsfield upload widget for a user-provided local image, video, or audio file. Call this immediately when the user says they have  |
 | `mcp.higgsfield.models_explore` | — | Find generation models. Use recommend with goal + input context; use get for model constraints. |
-| `mcp.higgsfield.motion_control` | — | Animate an existing character image with the motion and camera movement from a reference video using Kling 3.0 Motion Control. Use this when |
-| `mcp.higgsfield.outpaint_image` | — | Expand or uncrop an existing image by outpainting beyond the original frame while preserving the source content. Use this when the user asks |
+| `mcp.higgsfield.motion_control` | `POST /api/media/actions` | Animate an existing character image with the motion and camera movement from a reference video using Kling 3.0 Motion Control. Use this when |
+| `mcp.higgsfield.outpaint_image` | `POST /api/media/actions` | Expand or uncrop an existing image by outpainting beyond the original frame while preserving the source content. Use this when the user asks |
 | `mcp.higgsfield.participate_in_contest` | — | Enter the website in the current Higgsfield app contest, together with the social-media links promoting it. A website not yet PUBLISHED to t |
 | `mcp.higgsfield.personal_clipper_create` | — | Turn YouTube videos into ready-to-share clips. This is a long-running job and can take up to 30+ minutes. Before starting, ask the user how  |
 | `mcp.higgsfield.personal_clipper_jobs` | — | Show recent clipping jobs. |
 | `mcp.higgsfield.personal_clipper_status` | — | Check clip creation progress. |
-| `mcp.higgsfield.presets_show` | — | Show available Higgsfield presets for image-to-video generation. Returns preset ids, names, previews, and descriptions. |
+| `mcp.higgsfield.presets_show` | `POST /api/media/actions` | Show available Higgsfield presets for image-to-video generation. Returns preset ids, names, previews, and descriptions. |
 | `mcp.higgsfield.publish_game` | — | Publish a deployed game to the Higgsfield marketplace. This does not deploy anything: the game must already be live — use deploy_game first, |
 | `mcp.higgsfield.publish_website` | — | Publish the website: lists the website's CURRENT LIVE production deploy on the Higgsfield community feed ('show in feed'), where other users |
-| `mcp.higgsfield.reframe` | — | Expand or reframe an existing video to a new aspect ratio while preserving the source content. Use this when the user asks to make a video v |
-| `mcp.higgsfield.remove_background` | — | Remove or cut out the background from an existing image or video. Use this when the user asks for background removal, a transparent backgrou |
+| `mcp.higgsfield.reframe` | `POST /api/media/actions` | Expand or reframe an existing video to a new aspect ratio while preserving the source content. Use this when the user asks to make a video v |
+| `mcp.higgsfield.remove_background` | `POST /api/media/actions` | Remove or cut out the background from an existing image or video. Use this when the user asks for background removal, a transparent backgrou |
 | `mcp.higgsfield.rename_website` | — | Rename the website's SUBDOMAIN (the slug in its public URL). The site is re-deployed under the new subdomain and the OLD subdomain STOPS WOR |
 | `mcp.higgsfield.resolve_explainer_preset` | — | Resolve an explainer video style preset (from get_explainer_presets) into a style reference media_id: the backend imports the preset's style |
 | `mcp.higgsfield.reveal_generation` | — | Confirm the user has rights to the content of an `ip_detected` generation and flip its status to `completed`. Backend accepts only seedance- |
@@ -1585,7 +1585,7 @@ Agents: run `ima2 tools list --json` for the live view; this section is the bund
 | `mcp.higgsfield.shorts_studio_list_presets` | — | Browse Shorts Studio style presets — the visual STYLE a short is restyled toward. Use this when the user wants to make a short and needs to  |
 | `mcp.higgsfield.shorts_studio_list_sessions` | — | List the caller's past Shorts Studio sessions (newest first) to find a session_id to poll with shorts_studio_status. |
 | `mcp.higgsfield.shorts_studio_status` | — | Poll one Shorts Studio session. Returns {id, status, job_ids}. status='completed' means every clip job is terminal (not necessarily successf |
-| `mcp.higgsfield.show_characters` | — | Soul Characters widget — reusable trained identity models. Actions: `list` (browse), `train` (needs `name` + 5-20 ref images, ~10 min, non-b |
+| `mcp.higgsfield.show_characters` | `POST /api/media/actions` | Soul Characters widget — reusable trained identity models. Actions: `list` (browse), `train` (needs `name` + 5-20 ref images, ~10 min, non-b |
 | `mcp.higgsfield.show_generations` | — | Browse past completed non-Marketing Studio generations and render them directly in the widget. Returns generations with {id, type, status, m |
 | `mcp.higgsfield.show_marketing_studio` | — | When replying to the user, do not say `ms_image` — refer to it as "DTC Ads". |
 | `mcp.higgsfield.show_marketing_studio_generations` | — | Browse past completed Marketing Studio generations only. Returns Marketing Studio video and ad/image generations with {id, type, status, mod |
@@ -1614,7 +1614,7 @@ Agents: run `ima2 tools list --json` for the live view; this section is the bund
 | `mcp.runway.edit_video` | `POST /api/mcp/media-action` | Edit an existing video with Runway's Aleph 2.0 in-context video editor: it changes ONLY what you ask for and preserves everything else — sub |
 | `mcp.runway.feedback` | — | Call this when you (the AI agent) get stuck using Runway tools. |
 | `mcp.runway.generate_image` | `POST /api/mcp/generate` | Generate OR edit an image using a Runway-hosted image model. This is the only image tool — there is no separate "edit_image" tool. Pass the  |
-| `mcp.runway.generate_multishot_video` | — | Generate a multi-shot video — 3 to 5 connected scenes from a single story or per-shot prompts. Powered by Kling 3.0 (standard at 720p, pro a |
+| `mcp.runway.generate_multishot_video` | `POST /api/media/actions` | Generate a multi-shot video — 3 to 5 connected scenes from a single story or per-shot prompts. Powered by Kling 3.0 (standard at 720p, pro a |
 | `mcp.runway.generate_product_marketing_video` | — | Generate a polished creative product ad video from a product URL or product image plus a campaign idea. |
 | `mcp.runway.generate_video` | `POST /api/mcp/generate` | Generate OR edit a video using a Runway-hosted video model. Pass the source video as `referenceVideo` to edit/restyle it. |
 | `mcp.runway.get_task` | — | Gets details for a Runway task by ID — used to check status and retrieve the result of a generation/edit task once it completes. Generation  |
@@ -1725,16 +1725,20 @@ MCP key status and catalog responses do not return key values or `maskedKey`; ke
 
 | tool | billed | annotations | required args | description |
 |---|---|---|---|---|
-| `media_catalog` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | — | List available media models and routes (direct, aggregator, local, and connected mcp); maxUsd filters by the cheapest published price. |
+| `media_catalog` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | — | List available media models and routes (direct, aggregator, local, connected mcp for Runway/Higgsfield, and OAuth session routes openai-oauth/xai-oauth); maxUsd filters by the cheapest published price. |
 | `media_keys_status` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | — | Inspect provider key availability. |
 | `media_estimate` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | `model`, `task` | Informational: published price x quantity for the chosen route. The price row is chosen from the request (task, resolution, quality, audio, duration); one image and the route's default clip length are assumed when not given. usd is set when one published price applies; quote carries the full answer (exact, from, range, usage, unpriced, unknown, local, account). Connected mcp routes report quote state 'account' (billed to account credits). The provider's actual bill may differ. |
-| `media_submit` | yes | readOnlyHint=false, destructiveHint=false, idempotentHint=false, openWorldHint=true | `model`, `task`, `requestId` | BILLED: runs on the user's own provider key and is charged by that provider. Call media_estimate (or workflow_estimate) first. requestId is the job handle. Before submitting, ima2 checks whether it already knows this requestId (running, recent, or saved in history) and refuses it if so. The check is best-effort: it is not atomic with the submit and cannot see very old or pre-restart ids, so a retry can still create a second, separately billed job. Check media_job_status before retrying. If you cancel after the job was submitted, it keeps running; check media_job_status with your requestId. |
+| `media_submit` | yes | readOnlyHint=false, destructiveHint=false, idempotentHint=false, openWorldHint=true | `model`, `task`, `requestId` | BILLED: runs on the user's own provider key and is charged by that provider. Call media_estimate (or workflow_estimate) first. requestId is the job handle. Before submitting, ima2 checks whether it already knows this requestId (running, recent, or saved in history) and refuses it if so. The check is best-effort: it is not atomic with the submit and cannot see very old or pre-restart ids, so a retry can still create a second, separately billed job. Check media_job_status before retrying. If you cancel after the job was submitted, it keeps running; check media_job_status with your requestId. Supports direct, aggregator, local, connected mcp (Runway/Higgsfield), and OAuth session (openai-oauth, xai-oauth) routes. |
 | `media_job_status` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | `requestId` | Jobs stay listed while running and among the last 100 finished; saved outputs stay in history. |
 | `media_wait` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | `requestId` | Wait for a media job to finish or the timeout to elapse. |
 | `media_jobs` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | — | List media jobs. |
 | `media_cancel` | no | readOnlyHint=false, destructiveHint=true, idempotentHint=true, openWorldHint=true | `requestId` | Cancel a running media job. |
 | `media_result` | no | readOnlyHint=false, destructiveHint=false, idempotentHint=true, openWorldHint=false | `requestId` | Retrieve or save a media job's outputs. |
 | `media_history` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | — | List saved media, continuing from the returned cursor when truncated. |
+| `media_mcp_status` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | — | Inspect connected MCP provider status (Runway, Higgsfield), including connection state and readiness. |
+| `media_mcp_connect` | no | readOnlyHint=false, destructiveHint=false, idempotentHint=true, openWorldHint=true | `provider` | Connect or refresh an MCP provider session (Runway, Higgsfield). Returns status including authorizationUrl when browser OAuth sign-in is required. |
+| `media_actions` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | — | List provider-native media actions (Runway, Higgsfield) with their input roles, parameter schemas, and availability. |
+| `media_action` | yes | readOnlyHint=false, destructiveHint=false, idempotentHint=false, openWorldHint=true | `action`, `requestId` | BILLED: runs on the user's own provider key and is charged by that provider. Call media_estimate (or workflow_estimate) first. requestId is the job handle. Before submitting, ima2 checks whether it already knows this requestId (running, recent, or saved in history) and refuses it if so. The check is best-effort: it is not atomic with the submit and cannot see very old or pre-restart ids, so a retry can still create a second, separately billed job. Check media_job_status before retrying. If you cancel after the job was submitted, it keeps running; check media_job_status with your requestId. Executes a provider-native action from media_actions (sync readOnly actions return data directly; async actions run on connected provider account credits). |
 | `workflow_list` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | — | List available workflows. |
 | `workflow_schema` | no | readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=false | `id` | Get a workflow's input schema. |
 | `workflow_estimate` | no | readOnlyHint=false, destructiveHint=false, idempotentHint=true, openWorldHint=false | `id` | Prices each step from published prices. Runs a local media probe; calls no provider. |

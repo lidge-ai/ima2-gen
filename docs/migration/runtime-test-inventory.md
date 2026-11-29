@@ -168,6 +168,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/media-aggregator-wavespeed.test.ts`
 - `tests/media-audio-forms.test.ts`
 - `tests/media-billed-length-route.test.ts`
+- `tests/media-cli-mcp-actions.test.ts`
 - `tests/media-direct-alibaba.test.ts`
 - `tests/media-direct-bfl.test.ts`
 - `tests/media-direct-byteplus-image.test.ts`
@@ -205,6 +206,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/media-local-comfy.test.ts`
 - `tests/media-local-route.test.ts`
 - `tests/media-mask-convention.test.ts`
+- `tests/media-mcp-actions.test.ts`
 - `tests/media-mcp-bridge.test.ts`
 - `tests/media-mp4-probe.test.ts`
 - `tests/media-price-quote.test.ts`
@@ -213,6 +215,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/media-result-options.test.ts`
 - `tests/media-routes.test.ts`
 - `tests/media-runner.test.ts`
+- `tests/media-session-bridge.test.ts`
 - `tests/media-session-routes.test.ts`
 - `tests/media-task-fields.test.ts`
 - `tests/media-tool-schema-contract.test.ts`
