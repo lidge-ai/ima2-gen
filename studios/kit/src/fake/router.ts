@@ -9,7 +9,8 @@ import { fakeShowcase } from "./showcase.ts";
 import { fakeResultGraph } from "./comfyGraph.ts";
 import type { Jobs } from "./jobs.ts";
 import { fixture } from "./media.ts";
-import type { Keys } from "./keys.ts";
+import { parseFakeRoutingPolicy, type Keys } from "./keys.ts";
+import { MEDIA_ROUTING_POLICIES, type MediaRoutingPolicy } from "../types.ts";
 
 class Fault extends Error {
   readonly code: string;
@@ -97,12 +98,10 @@ function file(req: IncomingMessage, res: ServerResponse, data: Buffer, mime: str
   res.writeHead(206, { "Content-Range": `bytes ${start}-${end}/${data.length}`, "Content-Length": end - start + 1 });
   res.end(data.subarray(start, end + 1));
 }
-function route(modelId: string, adapter: string | undefined, keys: Keys) {
-  const model = makeCatalog(keys.keyed).models.find((m) => m.id === modelId);
+function route(modelId: string, adapter: string | undefined, keys: Keys, policyOverride?: MediaRoutingPolicy) {
+  const model = makeCatalog(keys.keyed, policyOverride ?? keys.routingPolicy).models.find((m) => m.id === modelId);
   if (!model) throw new Fault(404, "MEDIA_MODEL_UNKNOWN", "Unknown model", "not-found");
-  const selected = adapter
-    ? model.routes.find((r) => r.providerId === adapter)
-    : model.routes.find((r) => r.keyConfigured);
+  const selected = adapter ? model.routes.find((r) => r.providerId === adapter) : model.routes.find((r) => r.keyConfigured);
   if (adapter && !selected) throw invalid();
   if (!selected || !selected.keyConfigured) throw new Fault(400, "MEDIA_KEY_MISSING", "Provider key required", "auth");
   return { model, selected };
@@ -114,7 +113,9 @@ function route(modelId: string, adapter: string | undefined, keys: Keys) {
 async function estimate(req: IncomingMessage, res: ServerResponse, keys: Keys): Promise<void> {
   const data = await json(req);
   if (typeof data.model !== "string" || typeof data.task !== "string" || (data.adapter !== undefined && typeof data.adapter !== "string")) throw invalid();
-  const model = makeCatalog(keys.keyed).models.find((m) => m.id === data.model);
+  const policy = data.policy !== undefined ? parseFakeRoutingPolicy(data.policy) : keys.routingPolicy;
+  if (!policy) throw invalid();
+  const model = makeCatalog(keys.keyed, policy).models.find((m) => m.id === data.model);
   if (!model) throw new Fault(404, "MEDIA_MODEL_UNKNOWN", "Unknown model", "not-found");
   // Like the server, an estimate does not need a key: it prices the route a key would use.
   const selected = data.adapter ? model.routes.find((r) => r.providerId === data.adapter) : (model.routes.find((r) => r.keyConfigured) ?? model.routes[0]);
@@ -163,9 +164,11 @@ async function submit(req: IncomingMessage, res: ServerResponse, jobs: Jobs, key
     (data.requestId !== undefined && typeof data.requestId !== "string")
   )
     throw invalid();
+  const policy = data.policy !== undefined ? parseFakeRoutingPolicy(data.policy) : undefined;
+  if (data.policy !== undefined && !policy) throw invalid();
   const requestId = (data.requestId as string | undefined) ?? randomUUID();
   if (jobs.jobs.has(requestId)) throw new Fault(409, "MEDIA_DUPLICATE_REQUEST", "Duplicate request");
-  const { model, selected } = route(data.model, data.adapter as string | undefined, keys);
+  const { model, selected } = route(data.model, data.adapter as string | undefined, keys, policy);
   if (!(selected.tasks ?? model.tasks).includes(data.task as never)) throw new Fault(400, "MEDIA_TASK_UNSUPPORTED", "Unsupported task");
   checkForm(model.routeParams?.[selected.providerId], data);
   jobs.start({
@@ -355,43 +358,33 @@ async function dispatch(req: IncomingMessage, res: ServerResponse, jobs: Jobs, k
     return;
   }
   if (await assets(req, res, url, jobs)) return;
+  if (url.pathname === "/api/media/routing-policy") {
+    if (method === "GET") return send(res, 200, { policy: keys.routingPolicy, source: keys.routingPolicySource, choices: [...MEDIA_ROUTING_POLICIES] });
+    if (method === "PUT") {
+      const next = parseFakeRoutingPolicy((await json(req)).policy);
+      if (!next) throw invalid();
+      keys.routingPolicy = next;
+      keys.routingPolicySource = "config";
+      return send(res, 200, { ok: true, policy: keys.routingPolicy, source: keys.routingPolicySource });
+    }
+  }
   if (method === "GET" && url.pathname === "/api/media/catalog") {
-    const catalog = wireCatalog(keys);
-    send(res, 200, {
-      ...catalog,
-      models: catalog.models.filter((m) => !url.searchParams.has("kind") || m.kind === url.searchParams.get("kind")),
-    });
-    return;
+    const rawPolicy = url.searchParams.get("policy");
+    const policy = rawPolicy ? parseFakeRoutingPolicy(rawPolicy) : undefined;
+    if (rawPolicy && !policy) throw invalid();
+    const catalog = wireCatalog(keys, policy);
+    return send(res, 200, { ...catalog, models: catalog.models.filter((m) => !url.searchParams.has("kind") || m.kind === url.searchParams.get("kind")) });
   }
-  if (p[1] === "keys" && p[2]) {
-    await key(req, res, p, keys);
-    return;
-  }
-  if (method === "GET" && url.pathname === "/api/media/voices") {
-    voices(res, url, keys, jobs);
-    return;
-  }
-  if (method === "POST" && url.pathname === "/api/media/inputs") {
-    await upload(req, res, jobs);
-    return;
-  }
-  if (method === "POST" && url.pathname === "/api/media") {
-    await submit(req, res, jobs, keys);
-    return;
-  }
-  if (method === "POST" && url.pathname === "/api/media/estimate") {
-    await estimate(req, res, keys);
-    return;
-  }
-  if (p[1] === "media" && p[2] === "jobs") {
-    jobRoute(req, res, p, url, jobs);
-    return;
-  }
+  if (p[1] === "keys" && p[2]) return void (await key(req, res, p, keys));
+  if (method === "GET" && url.pathname === "/api/media/voices") return voices(res, url, keys, jobs);
+  if (method === "POST" && url.pathname === "/api/media/inputs") return void (await upload(req, res, jobs));
+  if (method === "POST" && url.pathname === "/api/media") return void (await submit(req, res, jobs, keys));
+  if (method === "POST" && url.pathname === "/api/media/estimate") return void (await estimate(req, res, keys));
+  if (p[1] === "media" && p[2] === "jobs") return jobRoute(req, res, p, url, jobs);
   if (method === "POST" && p[1] === "media" && p[3] === "cancel") {
     if (!jobs.jobs.has(p[2] ?? "")) throw new Fault(404, "MEDIA_JOB_UNKNOWN", "Unknown job", "not-found");
     jobs.cancel(p[2]!);
-    send(res, 200, { ok: true });
-    return;
+    return send(res, 200, { ok: true });
   }
   await dispatchOther(req, res, p, url, jobs, keys);
 }
@@ -402,74 +395,44 @@ function mcpRoute(req: IncomingMessage, res: ServerResponse, parts: string[], ke
     state: keys.keyed.has(p.id) ? "connected" as const : "disconnected" as const,
   });
   if (req.method === "GET" && parts[2] === "providers" && !parts[3]) {
-    send(res, 200, {
+    return send(res, 200, {
       ok: true,
       providers: mcpProviders.map((p) => ({
         id: p.mcpProvider!, endpoint: `https://mcp.example/${p.mcpProvider}`, enabled: true,
         executable: p.mcpExecutable ?? true, ...(p.mcpLockReason ? { lockReason: p.mcpLockReason } : {}), status: statusOf(p),
       })),
     });
-    return;
   }
   const provider = mcpProviders.find((p) => p.mcpProvider === parts[3]);
   if (!provider) throw new Fault(404, "MCP_PROVIDER_UNKNOWN", "Unknown MCP provider", "not-found");
-  if (req.method === "GET" && parts[4] === "status") {
-    send(res, 200, { ok: true, status: statusOf(provider) });
-    return;
-  }
+  if (req.method === "GET" && parts[4] === "status") return send(res, 200, { ok: true, status: statusOf(provider) });
   if (req.method === "POST" && parts[4] === "connect") {
     keys.keyed.add(provider.id);
-    send(res, 200, { ok: true, status: { ...statusOf(provider), connectedAt: new Date().toISOString() } });
-    return;
+    return send(res, 200, { ok: true, status: { ...statusOf(provider), connectedAt: new Date().toISOString() } });
   }
   if (req.method === "POST" && parts[4] === "refresh") {
     const status = statusOf(provider);
-    send(res, status.state === "connected" ? 200 : 409, { ok: status.state === "connected", status });
-    return;
+    return send(res, status.state === "connected" ? 200 : 409, { ok: status.state === "connected", status });
   }
   if (req.method === "DELETE" && parts[4] === "connection") {
     keys.keyed.delete(provider.id);
-    send(res, 200, { ok: true, status: statusOf(provider) });
-    return;
+    return send(res, 200, { ok: true, status: statusOf(provider) });
   }
   throw missing();
 }
 
-async function dispatchOther(
-  req: IncomingMessage,
-  res: ServerResponse,
-  p: string[],
-  url: URL,
-  jobs: Jobs,
-  keys: Keys,
-): Promise<void> {
+async function dispatchOther(req: IncomingMessage, res: ServerResponse, p: string[], url: URL, jobs: Jobs, keys: Keys): Promise<void> {
   const method = req.method;
-  if (p[1] === "mcp" && p[2] === "providers") {
-    mcpRoute(req, res, p, keys);
-    return;
-  }
-  if (p[1] === "history") {
-    await history(req, res, p, url, jobs);
-    return;
-  }
+  if (p[1] === "mcp" && p[2] === "providers") return mcpRoute(req, res, p, keys);
+  if (p[1] === "history") return void (await history(req, res, p, url, jobs));
   if (method === "GET" && url.pathname === "/api/comfy/result-graph") {
     const answer = fakeResultGraph(jobs.history.items, url.searchParams.get("filename"));
     if (!answer.ok) throw new Fault(answer.status, answer.code, answer.message);
-    send(res, 200, { ok: true, ...answer.body });
-    return;
+    return send(res, 200, { ok: true, ...answer.body });
   }
-  if (method === "GET" && url.pathname === "/api/workflows") {
-    send(res, 200, { workflows });
-    return;
-  }
-  if (method === "GET" && url.pathname === "/api/showcase") {
-    send(res, 200, fakeShowcase(jobs));
-    return;
-  }
-  if (method === "POST" && p[1] === "workflows" && p[2]) {
-    await workflow(req, res, p, jobs, keys);
-    return;
-  }
+  if (method === "GET" && url.pathname === "/api/workflows") return send(res, 200, { workflows });
+  if (method === "GET" && url.pathname === "/api/showcase") return send(res, 200, fakeShowcase(jobs));
+  if (method === "POST" && p[1] === "workflows" && p[2]) return void (await workflow(req, res, p, jobs, keys));
   throw missing();
 }
 export async function router(req: IncomingMessage, res: ServerResponse, jobs: Jobs, keys: Keys): Promise<void> {

@@ -1,4 +1,7 @@
 import { jsonFetch } from "./api-core";
+import type { MediaRoutingPolicy } from "./mediaRoutes";
+
+export type { MediaRoutingPolicy };
 
 export interface MediaLogo {
   id: string;
@@ -156,7 +159,7 @@ export function makerName(model: Pick<MediaModel, "vendor" | "logo">): string {
 }
 
 export function fetchMediaCatalog(kind: MediaKind) {
-  return jsonFetch<{ models: MediaModel[]; adapters: unknown[] }>(`/api/media/catalog?kind=${kind}`);
+  return jsonFetch<{ models: MediaModel[]; adapters: unknown[]; routingPolicy?: MediaRoutingPolicy }>(`/api/media/catalog?kind=${kind}`);
 }
 
 export function logoUrl(logo: MediaLogo | null | undefined): string | undefined {

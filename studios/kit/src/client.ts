@@ -6,10 +6,10 @@ import { toEstimate, toWireRun, toWorkflowDef } from "./adaptWorkflow.ts";
 import { followEvents, type StreamStatus, type SubscribeOptions } from "./events.ts";
 import { Http, StudioApiError, type HttpOptions } from "./http.ts";
 import type {
-  Accepted, Catalog, ComfyResultGraph, HistoryPage, HistoryQuery, Job, JobEvent, JobOutput, KeySaveBody, KeyStatus, McpProviderInfo, McpProviderStatus, MediaEstimateResult, MediaSubmitBody, ShowcaseItem, UploadedInput, VoiceList,
+  Accepted, Catalog, ComfyResultGraph, HistoryPage, HistoryQuery, Job, JobEvent, JobOutput, KeySaveBody, KeyStatus, McpProviderInfo, McpProviderStatus, MediaEstimateResult, MediaRoutingPolicy, MediaRoutingPolicyInfo, MediaRoutingPolicySource, MediaSubmitBody, ShowcaseItem, UploadedInput, VoiceList,
   WebSpend, WorkflowDef, WorkflowEstimate, WorkflowRunBody,
 } from "./types.ts";
-import type { WireAccepted, WireCatalog, WireEstimateResponse, WireHistoryPage, WireInput, WireJob, WireMcpProvider, WireMcpStatus, WireMediaEstimate, WireWorkflow } from "./wire.ts";
+import type { WireAccepted, WireCatalog, WireEstimateResponse, WireHistoryPage, WireInput, WireJob, WireMcpProvider, WireMcpStatus, WireMediaEstimate, WireRoutingPolicy, WireWorkflow } from "./wire.ts";
 
 export type { StreamStatus };
 
@@ -228,6 +228,12 @@ export function createStudioClient(options: StudioClientOptions = {}) {
     http,
     catalog: async (signal?: AbortSignal): Promise<Catalog> =>
       toCatalog(await http.request<WireCatalog>("GET", "/api/media/catalog", signal ? { signal } : {})),
+    routingPolicy: {
+      get: (signal?: AbortSignal): Promise<MediaRoutingPolicyInfo> =>
+        http.request<WireRoutingPolicy>("GET", "/api/media/routing-policy", signal ? { signal } : {}),
+      set: (policy: MediaRoutingPolicy): Promise<{ ok: true; policy: MediaRoutingPolicy; source: MediaRoutingPolicySource }> =>
+        http.request<{ ok: true; policy: MediaRoutingPolicy; source: MediaRoutingPolicySource }>("PUT", "/api/media/routing-policy", { body: { policy } }),
+    },
     keys: keysApi(http),
     mcp: mcpApi(http),
     uploads: uploadsApi(http),

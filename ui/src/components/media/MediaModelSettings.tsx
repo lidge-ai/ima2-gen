@@ -1,8 +1,9 @@
 import { useEffect, useId, useState } from "react";
 import { useI18n } from "../../i18n";
 import type { MediaAdapter, MediaModel, MediaRoute } from "../../lib/mediaCatalog";
+import { setMediaRoutingPolicy } from "../../lib/mediaCatalogStore";
 import { audioUse, sizeChoices, taskParams } from "../../lib/mediaForm";
-import { candidateRoutes, cheapestRoute, lowestPrice, resolveRoute, type ResolvedRoute } from "../../lib/mediaRoutes";
+import { candidateRoutes, cheapestRoute, lowestPrice, resolveRoute, type MediaRoutingPolicy, type ResolvedRoute } from "../../lib/mediaRoutes";
 import { parseSeed, reconcileSelection, type Adjustment, type MediaSelection } from "../../lib/mediaSelection";
 import { inputLimits, inputProblem, modelTasks, type ClassicTask } from "../../lib/mediaTasks";
 import { useAppStore } from "../../store/useAppStore";
@@ -40,15 +41,27 @@ function AdjustmentNote() {
   );
 }
 
-/** Why Automatic is on this route: it is the direct one, or the direct one has no key, or there is none. */
-function autoReason(model: MediaModel, task: string, resolved: ResolvedRoute, t: (key: string, vars?: Record<string, string | number>) => string): string {
+/** Why Automatic is on this route under the active routing policy. */
+function autoReason(
+  model: MediaModel,
+  task: string,
+  resolved: ResolvedRoute,
+  policy: MediaRoutingPolicy,
+  t: (key: string, vars?: Record<string, string | number>) => string,
+): string {
   const route = resolved.route.label;
   if (resolved.state === "needs-key") return t("mediaPicker.routeAutoNone");
   if (resolved.route.route === "local") return t("mediaPicker.routeAutoNowLocal", { route });
+  if (policy === "subscription-first") {
+    if (resolved.route.route === "session") return t("mediaPicker.routeAutoNowSession", { route });
+    if (resolved.route.route === "mcp") return t("mediaPicker.routeAutoNowMcp", { route });
+    return t("mediaPicker.routeAutoNowSubFallback", { route });
+  }
+  if (policy === "cheapest") return t("mediaPicker.routeAutoNowCheapestPolicy", { route });
   if (resolved.route.route === "mcp") return t("mediaPicker.routeAutoNowMcp", { route });
   if (resolved.route.route === "session") return t("mediaPicker.routeAutoNowSession", { route });
   if (resolved.route.route === "direct") return t("mediaPicker.routeAutoNowDirect", { route });
-  const direct = candidateRoutes(model, task).find((candidate) => candidate.route === "direct");
+  const direct = candidateRoutes(model, task, policy).find((candidate) => candidate.route === "direct");
   return direct ? t("mediaPicker.routeAutoNowNoDirectKey", { route, direct: direct.label }) : t("mediaPicker.routeAutoNowCheapest", { route });
 }
 
@@ -84,10 +97,24 @@ function RouteFacts({ route, kind }: { route: MediaRoute; kind: MediaModel["kind
   );
 }
 
-function RouteChoice({ model, selection, resolved, update }: { model: MediaModel; selection: MediaSelection; resolved: ResolvedRoute; update: Update }) {
+function RouteChoice({
+  model,
+  selection,
+  resolved,
+  routingPolicy,
+  update,
+}: {
+  model: MediaModel;
+  selection: MediaSelection;
+  resolved: ResolvedRoute;
+  routingPolicy: MediaRoutingPolicy;
+  update: Update;
+}) {
   const { t } = useI18n();
   const name = useId();
-  const routes = candidateRoutes(model, selection.task);
+  const policyId = useId();
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const routes = candidateRoutes(model, selection.task, routingPolicy);
   if (routes.length < 2) {
     const only = routes[0] ?? resolved.route;
     return (
@@ -99,20 +126,38 @@ function RouteChoice({ model, selection, resolved, update }: { model: MediaModel
   }
   const auto = selection.routeMode === "auto";
   const pin = (route: MediaRoute | null) => {
-    const target = route ?? resolveRoute(model, { routeMode: "auto", task: selection.task })?.route;
+    const target = route ?? resolveRoute(model, { routeMode: "auto", task: selection.task }, routingPolicy)?.route;
     if (!target) return;
     const next = reconcileSelection(model, target, selection.task, selection, route ? "pinned" : "auto");
     update(next.selection, next.adjusted);
   };
-  // With no key anywhere, Automatic asks for the direct route's key; when another route is cheaper, say so and offer its key instead.
+  const changePolicy = (next: MediaRoutingPolicy) => {
+    if (savingPolicy || next === routingPolicy) return;
+    setSavingPolicy(true);
+    void setMediaRoutingPolicy(next).finally(() => setSavingPolicy(false));
+  };
+  // With no key anywhere, Automatic asks for the preferred route's key; when another route is cheaper, say so and offer its key instead.
   const cheaper = auto && resolved.state === "needs-key" ? cheapestRoute(model, selection.task) : undefined;
   return (
     <fieldset className="option-group media-routes">
       <legend className="section-title">{t("mediaPicker.route")}</legend>
+      <label className="media-routing-policy" htmlFor={policyId}>
+        <span>{t("mediaPicker.routingPolicy")}</span>
+        <select
+          id={policyId}
+          value={routingPolicy}
+          disabled={savingPolicy}
+          onChange={(event) => changePolicy(event.target.value as MediaRoutingPolicy)}
+        >
+          <option value="direct-first">{t("mediaPicker.routingPolicyDirect")}</option>
+          <option value="cheapest">{t("mediaPicker.routingPolicyCheapest")}</option>
+          <option value="subscription-first">{t("mediaPicker.routingPolicySubscription")}</option>
+        </select>
+      </label>
       <label className="media-route">
         <input type="radio" name={name} checked={auto} onChange={() => pin(null)} />
         <span className="media-route__main"><span>{t("mediaPicker.routeAuto")}</span>
-          <small>{auto ? autoReason(model, selection.task, resolved, t) : t("mediaPicker.routeAutoHint")}</small></span>
+          <small>{auto ? autoReason(model, selection.task, resolved, routingPolicy, t) : t("mediaPicker.routeAutoHint")}</small></span>
       </label>
       {routes.map((route) => (
         <label key={route.adapter} className="media-route">
@@ -231,15 +276,25 @@ function PriceList({ route }: { route: MediaRoute }) {
 }
 
 /** Settings for the selected model: only what the catalog lists for the route that will run. */
-export function MediaModelSettings({ model, selection, adapters }: { model: MediaModel; selection: MediaSelection; adapters: readonly MediaAdapter[] }) {
+export function MediaModelSettings({
+  model,
+  selection,
+  adapters,
+  routingPolicy = "direct-first",
+}: {
+  model: MediaModel;
+  selection: MediaSelection;
+  adapters: readonly MediaAdapter[];
+  routingPolicy?: MediaRoutingPolicy;
+}) {
   const { t } = useI18n();
   const setSelection = useAppStore((s) => s.setMediaSelection);
   const openSettings = useAppStore((s) => s.openSettings);
   const keyPrompt = useAppStore((s) => s.mediaKeyPrompt);
   const closeKeyPrompt = useAppStore((s) => s.closeMediaKeyPrompt);
-  const resolved = resolveRoute(model, selection);
+  const resolved = resolveRoute(model, selection, routingPolicy);
   const adapter = resolved?.route.adapter;
-  // Keys can change under an automatic choice (one is added or removed); follow it without touching the settings that still fit.
+  // Keys or routing policy can change under an automatic choice; follow it without touching settings that still fit.
   useEffect(() => {
     if (!resolved || adapter === selection.adapter) return;
     const next = reconcileSelection(model, resolved.route, selection.task, selection, selection.routeMode ?? "pinned");
@@ -250,7 +305,7 @@ export function MediaModelSettings({ model, selection, adapters }: { model: Medi
   const tasks = modelTasks(model);
   const lane = adapters.find((item) => item.id === resolved.route.adapter);
   const changeTask = (task: ClassicTask) => {
-    const target = resolveRoute(model, { ...selection, task });
+    const target = resolveRoute(model, { ...selection, task }, routingPolicy);
     if (!target) return;
     const next = reconcileSelection(model, target.route, task, selection, selection.routeMode ?? "pinned");
     setSelection(next.selection, next.adjusted.filter((entry) => entry.field !== "task"));
@@ -262,7 +317,7 @@ export function MediaModelSettings({ model, selection, adapters }: { model: Medi
         <Choice title={t("mediaPicker.task")} value={selection.task} items={tasks.map((task) => ({ value: task, label: t(`mediaPicker.tasks.${task}`) }))} update={(task) => changeTask(task as ClassicTask)} />
       ) : null}
       <InputStatus route={resolved.route} selection={selection} />
-      <RouteChoice model={model} selection={selection} resolved={resolved} update={setSelection} />
+      <RouteChoice model={model} selection={selection} resolved={resolved} routingPolicy={routingPolicy} update={setSelection} />
       {resolved.state === "needs-key" ? (lane
         ? <MediaKeyEntry key={lane.id} adapter={lane} />
         : <p className="media-inputs media-inputs--problem" role="status">{t("mediaPicker.routeNeedsKey", { route: resolved.route.label })}{" "}

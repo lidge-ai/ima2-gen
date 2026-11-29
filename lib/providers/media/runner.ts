@@ -4,7 +4,7 @@ import { declaredResultOptions } from "./resultOptions.js";
 import { MediaJobError, mediaJobErrorFromProvider } from "./errors.js";
 import { resolveMediaInputRef } from "./inputs.js";
 import { redactDeep, redactSecrets } from "./redact.js";
-import { selectMediaRoute } from "./registry.js";
+import { loadRoutingPolicy, selectMediaRoute } from "./registry.js";
 import { adapterJobError, pollUntilTerminal } from "./runnerPoll.js";
 import { materializeOutput, saveOutput } from "./runnerOutputs.js";
 import { DEFAULT_MAX_INPUT_BYTES, type MediaJobResult, type MediaLaunchOptions, type MediaRunnerDeps, type PreparedMediaJob, type SavedMediaOutput } from "./runnerTypes.js";
@@ -27,17 +27,20 @@ function checkTransport(adapter: MediaProviderAdapter, inputs: readonly MediaInp
 
 /** Synchronous-to-the-caller checks: model, route, key, parameters, inputs. Nothing is sent upstream. */
 export async function prepareMediaJob(deps: MediaRunnerDeps, body: MediaJobBody): Promise<PreparedMediaJob> {
+  const env = deps.env ?? process.env;
   const keys = await MediaKeySnapshot.load(
     deps.configFile,
-    deps.env ?? process.env,
+    env,
     deps.mcpConnectionManager,
     deps.sessionRuntime?.snapshot(),
   );
+  const policy = body.policy ?? (await loadRoutingPolicy(deps.configFile, env)).policy;
   const selection = selectMediaRoute(deps.registry.getModel(body.model), {
     modelId: body.model,
     adapterId: body.adapter,
     task: body.task,
     hasKey: (a) => keys.hasKey(a),
+    policy,
   });
   if (selection.ok === false) {
     const { code, message, status } = selection as Extract<typeof selection, { ok: false }>;
@@ -50,7 +53,7 @@ export async function prepareMediaJob(deps: MediaRunnerDeps, body: MediaJobBody)
   const dirs = { generatedDir: deps.generatedDir, inputsDir: deps.inputsDir, maxBytes: deps.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES };
   const inputs = await Promise.all(body.inputs.map((ref) => resolveMediaInputRef(ref, dirs)));
   checkTransport(selection.adapter, inputs);
-  const { adapter: _adapter, inputs: _refs, ...rest } = body;
+  const { adapter: _adapter, policy: _policy, inputs: _refs, ...rest } = body;
   const request: MediaSubmitRequest = { ...rest, model: selection.spec.id, inputs };
   const credential = keys.resolve(selection.adapter);
   if (!credentialReady(credential)) throw new MediaJobError("MEDIA_KEY_MISSING", `Key incomplete for ${selection.adapter.label}`, { category: "auth" });

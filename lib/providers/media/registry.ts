@@ -1,5 +1,47 @@
+import { readFile } from "node:fs/promises";
 import type { MediaKind, MediaModelSpec, MediaProviderAdapter, MediaTask } from "./contract.js";
 import { BUILTIN_MEDIA_ADAPTERS } from "./adapters.js";
+
+export const MEDIA_ROUTING_POLICIES = ["direct-first", "cheapest", "subscription-first"] as const;
+export type MediaRoutingPolicy = (typeof MEDIA_ROUTING_POLICIES)[number];
+export type MediaRoutingPolicySource = "env" | "config" | "default";
+
+export function parseMediaRoutingPolicy(raw: unknown): MediaRoutingPolicy | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return (MEDIA_ROUTING_POLICIES as readonly string[]).includes(trimmed) ? (trimmed as MediaRoutingPolicy) : undefined;
+}
+
+export function resolveRoutingPolicy(
+  fileConfig: Record<string, unknown> | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): { policy: MediaRoutingPolicy; source: MediaRoutingPolicySource } {
+  const fromEnv = parseMediaRoutingPolicy(env.IMA2_MEDIA_ROUTING_POLICY);
+  if (fromEnv) return { policy: fromEnv, source: "env" };
+  const mediaCfg = fileConfig?.media;
+  const rawConfig = mediaCfg && typeof mediaCfg === "object" && !Array.isArray(mediaCfg)
+    ? (mediaCfg as Record<string, unknown>).routingPolicy
+    : undefined;
+  const fromConfig = parseMediaRoutingPolicy(rawConfig);
+  if (fromConfig) return { policy: fromConfig, source: "config" };
+  return { policy: "direct-first", source: "default" };
+}
+
+export async function loadRoutingPolicy(
+  configFile: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ policy: MediaRoutingPolicy; source: MediaRoutingPolicySource }> {
+  let fileConfig: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(await readFile(configFile, "utf8")) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      fileConfig = parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Missing or unreadable config falls back to env/default.
+  }
+  return resolveRoutingPolicy(fileConfig, env);
+}
 
 export interface MediaRouteCandidate {
   adapter: MediaProviderAdapter;
@@ -152,26 +194,54 @@ function lowestPrice(spec: MediaModelSpec): number {
   return comparable.reduce((min, price) => Math.min(min, price.usd), Number.POSITIVE_INFINITY);
 }
 
+/** Lowest finite published price; tie-breaks direct before non-direct, then registry order. */
+function cheapestPriced(list: readonly MediaRouteCandidate[]): MediaRouteCandidate | undefined {
+  let best: { candidate: MediaRouteCandidate; usd: number } | undefined;
+  for (const candidate of list) {
+    const usd = lowestPrice(candidate.spec);
+    if (!Number.isFinite(usd)) continue;
+    if (
+      !best ||
+      usd < best.usd ||
+      (usd === best.usd && candidate.adapter.route === "direct" && best.candidate.adapter.route !== "direct")
+    ) {
+      best = { candidate, usd };
+    }
+  }
+  return best?.candidate;
+}
+
 /**
- * The one answer to "which route runs when none is named": a keyed direct route, otherwise the keyed
- * aggregator with the lowest published price (unpublished prices last, registry order on ties).
- * The catalog's defaultRoute and a request without an adapter both come from here.
+ * The one answer to "which route runs when none is named", governed by the active routing policy:
+ * - "direct-first" (default): first keyed direct route, else cheapest keyed route (unpriced last).
+ * - "cheapest": lowest finite published price across all keyed routes (direct tie-break), else first keyed.
+ * - "subscription-first": first keyed session route, else first keyed MCP route, else cheapest keyed.
  *
  * A "local" route takes no special place in this order and needs none: a local model is its own
  * catalog entry under a reserved id prefix (comfy/<workflow>), so it is never a second route to a
  * model a paid route also serves. Choosing that model is the explicit choice to run locally, and its
  * one keyless route is then the answer here.
  */
-export function preferredCandidate(candidates: readonly MediaRouteCandidate[], hasKey: (adapter: MediaProviderAdapter) => boolean): MediaRouteCandidate | undefined {
+export function preferredCandidate(
+  candidates: readonly MediaRouteCandidate[],
+  hasKey: (adapter: MediaProviderAdapter) => boolean,
+  policy: MediaRoutingPolicy = "direct-first",
+): MediaRouteCandidate | undefined {
   const keyed = candidates.filter((c) => hasKey(c.adapter));
+  if (keyed.length === 0) return undefined;
+  if (policy === "cheapest") {
+    return cheapestPriced(keyed) ?? keyed[0];
+  }
+  if (policy === "subscription-first") {
+    const session = keyed.find((c) => c.adapter.route === "session");
+    if (session) return session;
+    const mcp = keyed.find((c) => c.adapter.route === "mcp");
+    if (mcp) return mcp;
+    return cheapestPriced(keyed) ?? keyed[0];
+  }
   const direct = keyed.find((c) => c.adapter.route === "direct");
   if (direct) return direct;
-  let best: { candidate: MediaRouteCandidate; usd: number } | undefined;
-  for (const candidate of keyed) {
-    const usd = lowestPrice(candidate.spec);
-    if (!best || usd < best.usd) best = { candidate, usd };
-  }
-  return best?.candidate;
+  return cheapestPriced(keyed) ?? keyed[0];
 }
 
 /**
@@ -181,7 +251,13 @@ export function preferredCandidate(candidates: readonly MediaRouteCandidate[], h
  */
 export function selectMediaRoute(
   model: MediaCatalogModel | undefined,
-  options: { modelId: string; adapterId?: string | undefined; task: MediaTask; hasKey: (adapter: MediaProviderAdapter) => boolean },
+  options: {
+    modelId: string;
+    adapterId?: string | undefined;
+    task: MediaTask;
+    hasKey: (adapter: MediaProviderAdapter) => boolean;
+    policy?: MediaRoutingPolicy | undefined;
+  },
 ): MediaRouteSelection {
   if (!model) return routeError("MEDIA_MODEL_UNKNOWN", 404, `Unknown media model: ${options.modelId}`);
   const ids = model.candidates.map((c) => c.adapter.id);
@@ -203,7 +279,7 @@ export function selectMediaRoute(
   }
   const capable = model.candidates.filter((c) => c.spec.tasks.includes(options.task));
   if (capable.length === 0) return routeError("MEDIA_TASK_UNSUPPORTED", 400, `${model.id} does not support ${options.task}`, ids);
-  const keyed = preferredCandidate(capable, options.hasKey);
+  const keyed = preferredCandidate(capable, options.hasKey, options.policy);
   if (!keyed) {
     const names = capable.map((c) => c.adapter.id);
     const allSession = capable.every((c) => c.adapter.route === "session");

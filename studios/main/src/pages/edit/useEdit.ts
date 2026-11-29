@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StudioApiError, editRoutes, type Catalog, type CatalogModel, type EditTask } from "@ima2/studio-kit";
+import { StudioApiError, editRoutes, type Catalog, type CatalogModel, type EditTask, type MediaRoutingPolicy } from "@ima2/studio-kit";
 import { useStudio, useStudioApi } from "../../studio/context.tsx";
 import { syncModelToUrl } from "../../studio/draft.ts";
 import { spendBlock } from "../../studio/spend.ts";
@@ -16,9 +16,9 @@ function startTool(catalog: Catalog, requested: string | undefined): EditTask | 
 }
 
 /** Picks a model and route, and resets the settings that belong to the previous route. The video and prompt stay. */
-function withModel(state: EditState, model: CatalogModel | undefined, provider = ""): EditState {
+function withModel(state: EditState, model: CatalogModel | undefined, provider = "", policy?: MediaRoutingPolicy): EditState {
   const next = { ...state, model: model?.id, provider };
-  return withForm(next, resolve(model, next).form);
+  return withForm(next, resolve(model, next, policy).form);
 }
 
 export function useEdit(catalog: Catalog, requested: string | undefined) {
@@ -26,14 +26,14 @@ export function useEdit(catalog: Catalog, requested: string | undefined) {
   const webSpend = useStudio((s) => s.webSpend);
   const [state, setState] = useState<EditState>(() => {
     const tool = startTool(catalog, requested) ?? "video-to-video";
-    return withModel(emptyState(tool), defaultModel(catalog, tool, requested));
+    return withModel(emptyState(tool), defaultModel(catalog, tool, requested), "", catalog.routingPolicy);
   });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => syncModelToUrl("video", state.model), [state.model]);
 
   const model = catalog.models.find((m) => m.id === state.model);
-  const { choice, form } = resolve(model, state);
+  const { choice, form } = resolve(model, state, catalog.routingPolicy);
   const route = choice.kind === "chosen" || choice.kind === "default" ? choice.route : undefined;
   const priced = route ?? (choice.kind === "needs-key" ? choice.route : undefined);
   const billed = billedSeconds(form, state);
@@ -53,7 +53,7 @@ export function useEdit(catalog: Catalog, requested: string | undefined) {
       setState((s) => (s.source?.upload.inputId === value.upload.inputId ? { ...s, sourceSec: length } : s));
     });
   };
-  const setTool = (tool: EditTask) => setState((s) => (s.tool === tool ? s : withModel({ ...s, tool }, defaultModel(catalog, tool))));
+  const setTool = (tool: EditTask) => setState((s) => (s.tool === tool ? s : withModel({ ...s, tool }, defaultModel(catalog, tool), "", catalog.routingPolicy)));
   const submit = async () => {
     if (!model || !form || !route || blocked) return;
     setSending(true);
@@ -70,8 +70,8 @@ export function useEdit(catalog: Catalog, requested: string | undefined) {
     state, model, form, choice, route, priced, billed, blocked, sending, error, cost,
     canSend: !!route && !blocked && !sending && !(webSpend && quote.pending),
     setTool,
-    pickModel: (id: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === id))),
-    pickRoute: (provider: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === s.model), provider)),
+    pickModel: (id: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === id), "", catalog.routingPolicy)),
+    pickRoute: (provider: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === s.model), provider, catalog.routingPolicy)),
     set: (patch: Partial<Pick<EditState, "prompt" | "durationSec" | "resolution" | "aspectRatio" | "audio">>) => setState((s) => ({ ...s, ...patch })),
     setSource,
     submit,

@@ -107,3 +107,45 @@ test("an image tool reads the images, mask and fields each route declares, and p
   assert.deepEqual(imageForm(topaz, "fal", "image-upscale")!.fields.accepts, []);
   assert.equal(imageForm(topaz, "fal", "image-to-image"), null);
 });
+
+test("routing policy supports cheapest and subscription-first alongside direct-first default", () => {
+  const price = (usd: number, unit: "image" | "second" = "image") => [{ unit, usd, source: "fixture", checkedAt: "2026-11-29" }];
+  const model = {
+    id: "google/nano-banana-pro",
+    vendor: "google",
+    label: "Nano Banana Pro",
+    kind: "image" as const,
+    tasks: ["text-to-image" as const],
+    params: {},
+    routes: [
+      { providerId: "google-image", route: "direct" as const, label: "Google", upstreamId: "nbp", pricing: price(0.134), docsUrl: "", keyConfigured: true },
+      { providerId: "replicate", route: "aggregator" as const, label: "Replicate", upstreamId: "rep", pricing: price(0.035), docsUrl: "", keyConfigured: true },
+      { providerId: "fal", route: "aggregator" as const, label: "fal", upstreamId: "fal", pricing: price(0.15), docsUrl: "", keyConfigured: true },
+    ],
+  };
+  const d = chooseRoute(model, undefined, "text-to-image", "direct-first");
+  assert.ok(d.kind === "default" && d.route.providerId === "google-image");
+  const c = chooseRoute(model, undefined, "text-to-image", "cheapest");
+  assert.ok(c.kind === "default" && c.route.providerId === "replicate");
+  const explicit = chooseRoute(model, "google-image", "text-to-image", "cheapest");
+  assert.ok(explicit.kind === "chosen" && explicit.route.providerId === "google-image");
+
+  const subModel = {
+    ...model,
+    id: "openai/gpt-image-2",
+    routes: [
+      { providerId: "atlascloud", route: "aggregator" as const, label: "AtlasCloud", upstreamId: "ac", pricing: price(0.004), docsUrl: "", keyConfigured: true },
+      { providerId: "openai", route: "direct" as const, label: "OpenAI", upstreamId: "oa", pricing: price(0.04), docsUrl: "", keyConfigured: true },
+      { providerId: "runway-mcp", route: "mcp" as const, label: "Runway MCP", upstreamId: "rw", pricing: [], docsUrl: "", keyConfigured: true },
+      { providerId: "openai-oauth", route: "session" as const, label: "ChatGPT", upstreamId: "oao", pricing: [], docsUrl: "", keyConfigured: true },
+    ],
+  };
+  const s1 = chooseRoute(subModel, undefined, "text-to-image", "subscription-first");
+  assert.ok(s1.kind === "default" && s1.route.providerId === "openai-oauth");
+  const noSession = { ...subModel, routes: subModel.routes.map((r) => (r.providerId === "openai-oauth" ? { ...r, keyConfigured: false } : r)) };
+  const s2 = chooseRoute(noSession, undefined, "text-to-image", "subscription-first");
+  assert.ok(s2.kind === "default" && s2.route.providerId === "runway-mcp");
+  const paidOnly = { ...noSession, routes: noSession.routes.map((r) => (r.providerId === "runway-mcp" ? { ...r, keyConfigured: false } : r)) };
+  const s3 = chooseRoute(paidOnly, undefined, "text-to-image", "subscription-first");
+  assert.ok(s3.kind === "default" && s3.route.providerId === "atlascloud");
+});

@@ -3,7 +3,8 @@
  * (types.ts) and back. Pure functions; client.ts does the I/O.
  */
 import { wireRef } from "./elements.ts";
-import type { Catalog, CatalogModel, CatalogProvider, Job, JobError, KeyStatus, MediaModelSpec, MediaQuote, MediaSubmitBody, SubmitInput } from "./types.ts";
+import { compareRoutesByPolicy } from "./routing.ts";
+import type { Catalog, CatalogModel, CatalogProvider, Job, JobError, KeyStatus, MediaModelSpec, MediaQuote, MediaRoutingPolicy, MediaSubmitBody, SubmitInput } from "./types.ts";
 import type { WireAdapter, WireCatalog, WireJob, WireMediaEstimate, WireModel, WireRoute } from "./wire.ts";
 import { tidyResolutions } from "./resolutions.ts";
 
@@ -27,9 +28,9 @@ function unionParams(routes: readonly WireRoute[]): MediaModelSpec["params"] {
   return out as MediaModelSpec["params"];
 }
 
-function toModel(model: WireModel): CatalogModel {
-  const rank = (r: WireRoute) => (r.hasKey ? 0 : 2) + (r.route === "direct" ? 0 : 1);
-  const routes = [...model.routes].sort((a, b) => rank(a) - rank(b));
+function toModel(model: WireModel, policy: MediaRoutingPolicy = "direct-first"): CatalogModel {
+  const byPolicy = compareRoutesByPolicy<WireRoute>(model.kind, policy);
+  const routes = [...model.routes].sort((a, b) => Number(b.hasKey) - Number(a.hasKey) || byPolicy(a, b));
   return {
     id: model.id,
     vendor: model.vendor,
@@ -83,7 +84,12 @@ function toProvider(a: WireAdapter): CatalogProvider {
 }
 
 export function toCatalog(wire: WireCatalog): Catalog {
-  return { models: wire.models.map(toModel), providers: wire.adapters.map(toProvider) };
+  const routingPolicy = wire.routingPolicy;
+  return {
+    models: wire.models.map((m) => toModel(m, routingPolicy)),
+    providers: wire.adapters.map(toProvider),
+    ...(routingPolicy ? { routingPolicy } : {}),
+  };
 }
 
 /** One status per key vocabulary, built from the catalog's adapter list (several adapters can share a key). */

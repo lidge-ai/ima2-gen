@@ -1,7 +1,7 @@
 import {
   TALKING_TASKS, billedSeconds, chooseFormRoute, formRoutes, taskForm,
   type Catalog, type CatalogModel, type MediaInputRequirement, type MediaInputRole, type MediaOptionSpec,
-  type MediaSubmitBody, type RouteChoice, type TalkingTask, type TaskForm,
+  type MediaRoutingPolicy, type MediaSubmitBody, type RouteChoice, type TalkingTask, type TaskForm,
 } from "@ima2/studio-kit";
 import { getLocale, messages, tr } from "../../i18n.ts";
 import type { SlotValue } from "../../ui/UploadSlot.tsx";
@@ -71,9 +71,9 @@ export interface Resolved {
   form: TaskForm | null;
 }
 
-export function resolve(model: CatalogModel | undefined, state: SpeakState): Resolved {
+export function resolve(model: CatalogModel | undefined, state: SpeakState, policy?: MediaRoutingPolicy): Resolved {
   if (!model) return { choice: { kind: "unavailable" }, form: null };
-  const choice = chooseFormRoute(model, state.task, state.provider || undefined);
+  const choice = chooseFormRoute(model, state.task, state.provider || undefined, policy);
   const route = choice.kind === "unavailable" ? undefined : choice.route;
   return { choice, form: route ? taskForm(model, route.providerId, state.task) : null };
 }

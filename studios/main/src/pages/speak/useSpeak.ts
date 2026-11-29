@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StudioApiError, type Catalog, type CatalogModel, type MediaInputRole, type TalkingTask } from "@ima2/studio-kit";
+import { StudioApiError, type Catalog, type CatalogModel, type MediaInputRole, type MediaRoutingPolicy, type TalkingTask } from "@ima2/studio-kit";
 import { useStudio, useStudioApi } from "../../studio/context.tsx";
 import { syncModelToUrl } from "../../studio/draft.ts";
 import { spendBlock } from "../../studio/spend.ts";
@@ -26,9 +26,9 @@ function startTask(catalog: Catalog, requested: string | undefined): TalkingTask
 }
 
 /** Picks a model and resets what belongs to the previous route: its resolution and options. Files stay. */
-function withModel(state: SpeakState, model: CatalogModel | undefined, provider = ""): SpeakState {
+function withModel(state: SpeakState, model: CatalogModel | undefined, provider = "", policy?: MediaRoutingPolicy): SpeakState {
   const next = { ...state, model: model?.id, provider };
-  const { form } = resolve(model, next);
+  const { form } = resolve(model, next, policy);
   return { ...next, resolution: form?.resolutions[0], options: form ? defaultOptions(form) : {} };
 }
 
@@ -37,14 +37,14 @@ export function useSpeak(catalog: Catalog, requested: string | undefined) {
   const webSpend = useStudio((s) => s.webSpend);
   const [state, setState] = useState<SpeakState>(() => {
     const task = startTask(catalog, requested) ?? "lipsync";
-    return withModel(emptyState(task), defaultModel(catalog, task, requested));
+    return withModel(emptyState(task), defaultModel(catalog, task, requested), "", catalog.routingPolicy);
   });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => syncModelToUrl("video", state.model), [state.model]);
 
   const model = catalog.models.find((m) => m.id === state.model);
-  const { choice, form } = resolve(model, state);
+  const { choice, form } = resolve(model, state, catalog.routingPolicy);
   const route = choice.kind === "chosen" || choice.kind === "default" ? choice.route : undefined;
   const priced = route ?? (choice.kind === "needs-key" ? choice.route : undefined);
   const billed = seconds(form, state);
@@ -84,9 +84,9 @@ export function useSpeak(catalog: Catalog, requested: string | undefined) {
   return {
     state, model, form, choice, route, priced, billed, blocked, sending, error, cost,
     canSend: !!route && !blocked && !sending && !(webSpend && quote.pending),
-    setTask: (task: TalkingTask) => setState((s) => withModel({ ...s, task }, defaultModel(catalog, task))),
-    pickModel: (id: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === id))),
-    pickRoute: (provider: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === s.model), provider)),
+    setTask: (task: TalkingTask) => setState((s) => withModel({ ...s, task }, defaultModel(catalog, task), "", catalog.routingPolicy)),
+    pickModel: (id: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === id), "", catalog.routingPolicy)),
+    pickRoute: (provider: string) => setState((s) => withModel(s, catalog.models.find((m) => m.id === s.model), provider, catalog.routingPolicy)),
     setResolution: (resolution: string) => setState((s) => ({ ...s, resolution })),
     setOption: (name: string, value: string | boolean) => setState((s) => ({ ...s, options: { ...s.options, [name]: value } })),
     setFile,

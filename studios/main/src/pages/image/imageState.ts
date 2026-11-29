@@ -1,6 +1,6 @@
 import {
   IMAGE_TASKS, chooseImageRoute, imageForm, imageRoles, imageRoutes,
-  type Catalog, type CatalogModel, type ImageForm, type ImageTask, type MediaSubmitBody, type MediaTaskFieldName, type RouteChoice,
+  type Catalog, type CatalogModel, type ImageForm, type ImageTask, type MediaRoutingPolicy, type MediaSubmitBody, type MediaTaskFieldName, type RouteChoice,
 } from "@ima2/studio-kit";
 import { messages, tr } from "../../i18n.ts";
 import type { SlotValue } from "../../ui/UploadSlot.tsx";
@@ -56,9 +56,9 @@ export interface Resolved {
   form: ImageForm | null;
 }
 
-export function resolve(model: CatalogModel | undefined, state: ToolState): Resolved {
+export function resolve(model: CatalogModel | undefined, state: ToolState, policy?: MediaRoutingPolicy): Resolved {
   if (!model) return { choice: { kind: "unavailable" }, form: null };
-  const choice = chooseImageRoute(model, state.tool, state.provider || undefined);
+  const choice = chooseImageRoute(model, state.tool, state.provider || undefined, policy);
   const route = choice.kind === "unavailable" ? undefined : choice.route;
   return { choice, form: route ? imageForm(model, route.providerId, state.tool) : null };
 }

@@ -2,8 +2,14 @@ import type { MediaLocalEstimate, MediaPrice } from "./contract.js";
 import type { MediaKeySnapshot } from "./credentials.js";
 import { MediaJobError } from "./errors.js";
 import { defaultDuration, quoteFor, quoteUnit, roundUsd, type MediaQuote } from "./priceQuote.js";
-import { selectMediaRoute, type MediaRegistry } from "./registry.js";
+import { selectMediaRoute, type MediaRegistry, type MediaRoutingPolicy } from "./registry.js";
 import type { MediaJobBody } from "./validate.js";
+
+export type EstimateMediaJobBody = MediaJobBody & {
+  priceVariant?: string;
+  characters?: number;
+  policy?: MediaRoutingPolicy;
+};
 
 export interface MediaEstimate {
   model: string;
@@ -47,9 +53,21 @@ function noteFor(quote: MediaQuote<MediaPrice>, prices: readonly MediaPrice[], u
   return undefined;
 }
 
-export function estimateMediaJob(registry: MediaRegistry, keys: MediaKeySnapshot, body: MediaJobBody & { priceVariant?: string; characters?: number }): MediaEstimate {
+export function estimateMediaJob(
+  registry: MediaRegistry,
+  keys: MediaKeySnapshot,
+  body: EstimateMediaJobBody,
+  policy?: MediaRoutingPolicy,
+): MediaEstimate {
   const model = registry.getModel(body.model);
-  const options = { modelId: body.model, adapterId: body.adapter, task: body.task, hasKey: (adapter: Parameters<MediaKeySnapshot["hasKey"]>[0]) => keys.hasKey(adapter) };
+  const effectivePolicy = body.policy ?? policy;
+  const options = {
+    modelId: body.model,
+    adapterId: body.adapter,
+    task: body.task,
+    hasKey: (adapter: Parameters<MediaKeySnapshot["hasKey"]>[0]) => keys.hasKey(adapter),
+    policy: effectivePolicy,
+  };
   let selection = selectMediaRoute(model, options);
   if (selection.ok === false && selection.code === "MEDIA_KEY_MISSING") {
     selection = selectMediaRoute(model, { ...options, hasKey: () => true });

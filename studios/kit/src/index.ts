@@ -11,7 +11,7 @@ export { StudioApiError, type HttpOptions } from "./http.ts";
 export { followEvents, toJobEvent, type SubscribeOptions } from "./events.ts";
 export { readSse, type SseMessage } from "./sse.ts";
 export { formatUsd, sumEstimates } from "./pricing.ts";
-export { chooseRoute, modelHasKey, type RouteChoice } from "./routing.ts";
+export { chooseRoute, compareRoutesByPolicy, lowestRoutePrice, modelHasKey, type RouteChoice } from "./routing.ts";
 export { TALKING_TASKS, billedSeconds, chooseFormRoute, formRoutes, taskForm, type TalkingTask, type TaskForm } from "./taskForm.ts";
 export { IMAGE_TASKS, chooseImageRoute, imageForm, imageRoles, imageRoutes, type ImageForm, type ImageTask } from "./imageForm.ts";
 export { ELEMENT_KINDS, MAX_ELEMENT_IMAGES, SAVED_FILE, elementInputs, savedFileInput, type Element, type ElementImage, type ElementKind } from "./elements.ts";
