@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { estimateMediaUsd } from '../lib/webAccess/spendGuard.ts';
 import { adapter } from '../lib/providers/media/direct/minimax.ts';
 import type { MediaAdapterContext, MediaSubmitRequest } from '../lib/providers/media/contract.ts';
 
@@ -136,7 +137,7 @@ test('invalid inputs and unknown options are refused without network', async () 
 test('catalog, prices, region and free key validation', async () => {
   assert.equal(adapter.errorPrefix, 'MINIMAX');
   assert.ok(adapter.normalizeError(new Error('x')).code.startsWith(adapter.errorPrefix + '_'));
-  assert.equal(adapter.listModels().length, 5);
+  assert.equal(adapter.listModels().filter(model => model.kind === 'video').length, 5);
   for (const model of adapter.listModels()) {
     assert.match(model.id, /^minimax\/[a-z0-9.-]+$/);
     for (const price of model.pricing) {
@@ -173,4 +174,54 @@ test('unknown errors, validation errors and network errors never expose key', as
     assert.ok(!error.message.includes(key));
     return true;
   });
+});
+
+test('speech models use synchronous regional synthesis and return MP3 bytes', async () => {
+  const models = adapter.listModels().filter(model => model.kind === 'audio');
+  assert.equal(models.length, 8);
+  for (const model of models) {
+    assert.deepEqual(model.tasks, ['text-to-audio']);
+    for (const prompt of [undefined, 'Hello']) {
+      const request: MediaSubmitRequest = { model: model.id, task: 'text-to-audio', inputs: [], ...(prompt ? { prompt } : {}) };
+      assert.equal(estimateMediaUsd(model, request).usd, null);
+    }
+    assert.deepEqual(model.params.options, [{ name: 'voice_id', type: 'voice', required: true }]);
+  }
+  for (const [region, host] of [['cn_zh', 'api.minimaxi.com'], ['global_en', 'api.minimax.io']] as const) {
+    const h = harness([{ body: { data: { status: 2, audio: '00aBff' }, base_resp: { status_code: 0 } } }]);
+    delete h.ctx.baseUrl;
+    h.ctx.extra = { region };
+    const request = { ...req('speech-2.8-hd', 'text-to-audio'), vendorOptions: { voice_id: 'example' } };
+    const job = await adapter.submit(h.ctx, request);
+    assert.equal(h.calls[0]!.url, `https://${host}/v1/t2a_v2`);
+    assert.equal(h.calls[0]!.init.method, 'POST');
+    assert.deepEqual(JSON.parse(String(h.calls[0]!.init.body)), {
+      model: 'speech-2.8-hd', text: request.prompt, stream: false, output_format: 'hex',
+      voice_setting: { voice_id: 'example' }, audio_setting: { format: 'mp3' },
+    });
+    const state = await adapter.poll(h.ctx, job);
+    assert.deepEqual(state, { status: 'succeeded', outputs: [
+      { kind: 'audio', bytes: Buffer.from([0, 0xab, 0xff]), mimeType: 'audio/mpeg' },
+    ] });
+    assert.equal((await adapter.poll(h.ctx, job)).status, 'failed');
+    assert.equal(h.calls.length, 1);
+  }
+});
+
+test('speech rejects invalid requests and incomplete audio', async () => {
+  const request = { ...req('speech-2.8-turbo', 'text-to-audio'), vendorOptions: { voice_id: 'example' } };
+  const h = harness([]);
+  for (const overrides of [{ vendorOptions: {} }, { inputs: [frame] }, { prompt: ' ' }, { durationSec: 3 }])
+    await assert.rejects(adapter.submit(h.ctx, { ...request, ...overrides }));
+  assert.equal(h.calls.length, 0);
+  for (const data of [null, { status: 1, audio: '12' }, { status: 2, audio: 'a' }, { status: 2, audio: 'zz' }])
+    await assert.rejects(adapter.submit(harness([{ body: { data } }]).ctx, request), /speech audio/);
+  await assert.rejects(adapter.submit(harness([{ body: { base_resp: { status_code: 1004, status_msg: 'invalid key' } } }]).ctx, request), /invalid key/);
+});
+
+test('the speech picker reads available system voices with the regional key', async () => {
+  const h = harness([{ body: { system_voice: [{ voice_id: 'first', voice_name: 'First' }, {}, { voice_id: 'second' }] } }]);
+  assert.deepEqual(await adapter.listVoices!(h.ctx), [{ id: 'first', name: 'First' }, { id: 'second', name: 'second' }]);
+  assert.equal(h.calls[0]!.url, 'https://proxy.example/v1/get_voice');
+  assert.deepEqual(JSON.parse(String(h.calls[0]!.init.body)), { voice_type: 'system' });
 });
