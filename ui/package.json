@@ -16,8 +16,8 @@
     "typecheck:e2e": "tsc -p tsconfig.e2e.json --noEmit"
   },
   "dependencies": {
-    "@tanstack/react-virtual": "^3.14.26",
-    "@xyflow/react": "^12.12.1",
+    "@tanstack/react-virtual": "^3.14.30",
+    "@xyflow/react": "^13.0.3",
     "pptxgenjs": "^4.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
