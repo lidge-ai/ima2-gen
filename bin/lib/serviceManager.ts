@@ -1,5 +1,5 @@
 /**
- * Is the running server owned by the login service (launchd / systemd)?
+ * Is the running server owned by the login service (launchd / systemd / Task Scheduler)?
  *
  * The answer has three values on purpose. "absent" means no service is
  * installed or registered; "bound" carries what the manager reports; and
@@ -11,11 +11,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { LAUNCHD_LABEL, SYSTEMD_UNIT } from "./serviceTemplates.js";
+import { LAUNCHD_LABEL, SYSTEMD_UNIT, WINDOWS_TASK } from "./serviceTemplates.js";
 
 export type ManagerState =
   | { state: "absent" }
-  | { state: "bound"; kind: "launchd" | "systemd"; pid: number | null; active: boolean; configDir: string | null }
+  | { state: "bound"; kind: "launchd" | "systemd" | "task-scheduler"; pid: number | null; active: boolean; configDir: string | null }
   | { state: "unknown"; reason: string };
 
 export type ServiceOwnership = "managed" | "unmanaged" | "unknown";
@@ -29,6 +29,11 @@ export function launchdPlistPath(): string {
 
 export function systemdUnitPath(): string {
   return join(homedir(), ".config", "systemd", "user", SYSTEMD_UNIT);
+}
+
+/** The launcher the Windows logon task runs; one per user, like the LaunchAgent plist. */
+export function windowsLauncherPath(): string {
+  return join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "ima2", "ima2-service.js");
 }
 
 export function guiDomain(): string {
@@ -63,13 +68,55 @@ export function parseSystemctlShow(text: string): { pid: number | null; active: 
 }
 
 /**
+ * Asks Task Scheduler for the logon task's state and the server its launcher
+ * runs: the task's engine process is wscript.exe, its child cmd.exe, and that
+ * shell's only child besides conhost.exe is the server. Prints Registered=0
+ * when the task does not exist, so a missing task is never confused with a
+ * query that failed.
+ */
+export const WINDOWS_TASK_QUERY = [
+  "$ErrorActionPreference = 'Stop'",
+  "$ProgressPreference = 'SilentlyContinue'",
+  "$scheduler = New-Object -ComObject Schedule.Service",
+  "$scheduler.Connect()",
+  `try { $task = $scheduler.GetFolder('\\').GetTask('${WINDOWS_TASK}') } catch [System.IO.FileNotFoundException] { 'Registered=0'; exit 0 }`,
+  '"State=$($task.State)"',
+  "foreach ($instance in $task.GetInstances(0)) {",
+  `  foreach ($shell in Get-CimInstance Win32_Process -Filter "ParentProcessId=$($instance.EnginePID) AND Name='cmd.exe'") {`,
+  `    Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.ProcessId) AND Name<>'conhost.exe'" | ForEach-Object { "ServerPID=$($_.ProcessId)" }`,
+  "  }",
+  "}",
+].join("\n");
+
+/** WINDOWS_TASK_QUERY output: State=<n> (4 is running) and ServerPID=<n> while a server runs. */
+export function parseTaskQuery(text: string): { pid: number | null; active: boolean } | null {
+  const state = /^State=(\d+)\r?$/m.exec(text)?.[1];
+  if (state === undefined) return null;
+  const pid = Number(/^ServerPID=(\d+)\r?$/m.exec(text)?.[1]);
+  return { pid: Number.isInteger(pid) && pid > 0 ? pid : null, active: state === "4" };
+}
+
+/** A value the Windows launcher sets with env("NAME") = "<JSON string>"; */
+export function parseLauncherEnv(text: string, name: string): string | undefined {
+  const literal = new RegExp(`^env\\("${name}"\\) = ("(?:[^"\\\\\\r\\n]|\\\\.)*");\\r?$`, "m").exec(text)?.[1];
+  if (literal === undefined) return undefined;
+  try {
+    return JSON.parse(literal) as string;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Which config dir the installed service serves: the IMA2_CONFIG_DIR baked into
- * the plist or unit, else the default ~/.ima2. The single login service may
+ * the plist, unit or launcher, else the default ~/.ima2. The single login service may
  * belong to a different config dir than the desktop or CLI asking about it.
  */
 export function parseServiceConfigDir(text: string, home: string = homedir()): string {
   const plist = /<key>IMA2_CONFIG_DIR<\/key>\s*<string>([^<]*)<\/string>/.exec(text)?.[1];
   if (plist !== undefined) return plist.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+  const launcher = parseLauncherEnv(text, "IMA2_CONFIG_DIR");
+  if (launcher !== undefined) return launcher;
   const unit = /^Environment=IMA2_CONFIG_DIR=(.*)$/m.exec(text)?.[1];
   return unit !== undefined ? unit.trim() : join(home, ".ima2");
 }
@@ -96,6 +143,7 @@ export function inspectManager(opts: InspectOptions = {}): ManagerState {
   const readFile = opts.readFile ?? ((p: string) => readFileSync(p, "utf-8"));
   if (platform === "darwin") return inspectLaunchd(run, exists, readFile);
   if (platform === "linux") return inspectSystemd(run, exists, readFile);
+  if (platform === "win32") return inspectTaskScheduler(run, exists, readFile);
   return { state: "absent" };
 }
 
@@ -119,6 +167,18 @@ function inspectSystemd(run: Runner, exists: (p: string) => boolean, readFile: (
   const parsed = parseSystemctlShow(r.stdout);
   if (!parsed) return { state: "unknown", reason: "systemctl show output had no MainPID/ActiveState" };
   return { state: "bound", kind: "systemd", ...parsed, configDir: readConfigDir(systemdUnitPath(), readFile) };
+}
+
+function inspectTaskScheduler(run: Runner, exists: (p: string) => boolean, readFile: (p: string) => string): ManagerState {
+  if (!exists(windowsLauncherPath())) return { state: "absent" };
+  const script = Buffer.from(WINDOWS_TASK_QUERY, "utf16le").toString("base64");
+  const r = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", script]);
+  if (!r.ok) return { state: "unknown", reason: `Task Scheduler query failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}` };
+  // A launcher whose task was deleted is a dormant registration.
+  if (/^Registered=0\r?$/m.test(r.stdout)) return { state: "absent" };
+  const parsed = parseTaskQuery(r.stdout);
+  if (!parsed) return { state: "unknown", reason: "Task Scheduler query printed no task state" };
+  return { state: "bound", kind: "task-scheduler", ...parsed, configDir: readConfigDir(windowsLauncherPath(), readFile) };
 }
 
 /**
