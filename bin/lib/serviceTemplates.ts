@@ -1,12 +1,13 @@
 /**
  * Pure renderers for background-service artifacts. Kept free of process/fs so
  * contract tests can snapshot them (adversarial audit 260821c: PATH must be
- * baked — launchd/systemd hand jobs a minimal environment and the grok/oauth
+ * baked — launchd/systemd/Task Scheduler hand jobs a minimal environment and the grok/oauth
  *  proxies spawn bare binaries that silently die without the user's PATH).
  */
 
 export const LAUNCHD_LABEL = "com.ima2.server";
 export const SYSTEMD_UNIT = "ima2.service";
+export const WINDOWS_TASK = "ima2-server";
 
 export interface ServiceRenderInput {
   nodePath: string;
@@ -74,6 +75,74 @@ export function renderSystemdUnit(input: ServiceRenderInput): string {
   if (input.configDir) lines.push(`Environment=IMA2_CONFIG_DIR=${input.configDir}`);
   lines.push("", "[Install]", "WantedBy=default.target", "");
   return lines.join("\n");
+}
+
+/**
+ * An ASCII-only JScript string literal: wscript.exe reads the launcher in the
+ * ANSI code page, and a raw U+2028/U+2029 would end the literal.
+ */
+function jscriptString(value: string): string {
+  return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
+/**
+ * The Windows launcher Task Scheduler runs with wscript.exe at logon. It sets
+ * the service environment, then keeps the server alive the way KeepAlive and
+ * Restart=always do: run it hidden, wait for it to exit, run it again 2 s later.
+ * cmd.exe only adds the log redirection, and every path reaches it through
+ * !VAR! delayed expansion, so no path character (&, %, ^, !, quotes) is ever
+ * parsed as cmd syntax.
+ */
+export function renderWindowsLauncher(input: ServiceRenderInput): string {
+  const env: Array<[string, string]> = [
+    ["IMA2_SERVICE", "1"],
+    ["PATH", input.pathEnv],
+  ];
+  if (input.configDir) env.push(["IMA2_CONFIG_DIR", input.configDir]);
+  env.push(
+    ["IMA2_SERVICE_NODE", input.nodePath],
+    ["IMA2_SERVICE_SERVER", input.serverJs],
+    ["IMA2_SERVICE_OUT", `${input.logDir}\\service.out.log`],
+    ["IMA2_SERVICE_ERR", `${input.logDir}\\service.err.log`],
+  );
+  return [
+    "// ima2 login service launcher. Task Scheduler runs it with wscript.exe at logon.",
+    'var shell = new ActiveXObject("WScript.Shell");',
+    'var env = shell.Environment("PROCESS");',
+    ...env.map(([name, value]) => `env("${name}") = ${jscriptString(value)};`),
+    `shell.CurrentDirectory = ${jscriptString(input.rootDir)};`,
+    'var command = "\\"" + env("ComSpec") + "\\" /d /v:on /c \\"\\"!IMA2_SERVICE_NODE!\\" \\"!IMA2_SERVICE_SERVER!\\" 1>>\\"!IMA2_SERVICE_OUT!\\" 2>>\\"!IMA2_SERVICE_ERR!\\"\\"";',
+    "for (;;) {",
+    "  shell.Run(command, 0, true);",
+    "  WScript.Sleep(2000);",
+    "}",
+    "",
+  ].join("\r\n");
+}
+
+/**
+ * The per-user logon task. InteractiveToken with LeastPrivilege registers
+ * without admin rights and runs in the user's own session; no execution time
+ * limit (the default 72 h would kill the server), and batteries never stop it.
+ */
+export function renderWindowsTask(input: { launcherPath: string; userId: string }): string {
+  const user = xmlEscape(input.userId);
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>ima2-gen local generation server (ima2 service)</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><UserId>${user}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>${user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>%SystemRoot%\\System32\\wscript.exe</Command><Arguments>//B //Nologo //E:jscript "${xmlEscape(input.launcherPath)}"</Arguments></Exec></Actions>
+</Task>
+`;
 }
 
 /**

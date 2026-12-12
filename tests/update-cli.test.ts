@@ -16,7 +16,7 @@ const { classifyInstall, defaultExec, globalRoot, installGlobal, npmInvocation, 
 const { runUpdate } = await import("../bin/commands/update.js");
 const { printUpdateNotice, updateNoticeLine } = await import("../bin/lib/updateNotice.js");
 const { claimUpdatedNotice, markSeen, readVersionCache, versionCachePath } = await import("../lib/updateCache.js");
-const { renderLaunchdPlist, renderSystemdUnit } = await import("../bin/lib/serviceTemplates.js");
+const { renderLaunchdPlist, renderSystemdUnit, renderWindowsLauncher } = await import("../bin/lib/serviceTemplates.js");
 const cache = (latest = "2.0.0", tag: "latest" | "preview" = "latest"): VersionCache => ({
   latest_version: latest, tag, last_checked_at: 1, last_seen_version: null, dismissed_version: null,
 });
@@ -135,15 +135,16 @@ test("runtimeSnapshot adapts live health and manager ownership without probing t
     assert.deepEqual(await runtimeSnapshot(), { live: true, managed: true, launcher: "service", url: "http://test:3333", version: "2.0.0" });
   } finally { stub.restore(); }
 });
-function artifactFixture(platform: "darwin" | "linux", serverJs = "/pkg/server.js", configDir = "/cfg") {
-  const render = platform === "darwin" ? renderLaunchdPlist : renderSystemdUnit;
+const SERVICE_RENDERERS = { darwin: renderLaunchdPlist, linux: renderSystemdUnit, win32: renderWindowsLauncher };
+function artifactFixture(platform: keyof typeof SERVICE_RENDERERS, serverJs = "/pkg/server.js", configDir = "/cfg") {
+  const render = SERVICE_RENDERERS[platform];
   const text = render({ nodePath: "/node", serverJs, rootDir: "/pkg", pathEnv: "/bin", logDir: "/logs", configDir });
   const reads: string[] = [], lines: string[] = [];
   const fs: FsLike = { ...fakeFs, exists: () => true, readFile: (p) => { reads.push(p); return text; } };
   return { fs, reads, lines, opts: { fs, platform, log: (line: string) => lines.push(line) } };
 }
 test("service ownership reads plist/unit and canonicalizes package and config paths", () => {
-  for (const platform of ["darwin", "linux"] as const) {
+  for (const platform of ["darwin", "linux", "win32"] as const) {
     const f = artifactFixture(platform);
     f.fs.realpath = (p) => p === "/pkg-alias" ? "/pkg" : p === "/cfg-alias" ? "/cfg" : p;
     assert.equal(serviceOwned("/pkg-alias", "/cfg-alias", f.opts), true);
@@ -157,7 +158,7 @@ test("service ownership reads plist/unit and canonicalizes package and config pa
   }
 });
 test("missing/unreadable/malformed service artifacts never consult service-state.json", () => {
-  for (const platform of ["darwin", "linux"] as const) {
+  for (const platform of ["darwin", "linux", "win32"] as const) {
     const f = artifactFixture(platform);
     f.fs.readFile = () => { throw new Error("unreadable"); };
     assert.equal(serviceOwned("/pkg", "/cfg", f.opts), false);
