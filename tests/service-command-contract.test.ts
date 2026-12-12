@@ -1,6 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,13 +148,17 @@ describe("the Windows launcher, run by cscript", { skip: process.platform !== "w
     const launcher = join(dir, "launcher.js");
     writeFileSync(launcher, renderWindowsLauncher({ nodePath: process.execPath, serverJs: server, rootDir: dir, pathEnv: process.env.PATH ?? "", logDir: dir, configDir: dir }));
     const host = spawn("cscript.exe", ["//Nologo", "//E:jscript", launcher], { stdio: "ignore", windowsHide: true });
+    const hostExit = once(host, "exit");
     try {
       // Two runs: the second exists only because the loop restarted an exited server.
       const runs = await waitForLines(join(dir, "service.out.log"), 2, 20_000);
       for (const run of runs) assert.deepEqual(JSON.parse(run), { script: server, cwd: dir, service: "1", config: dir });
       assert.match(readFileSync(join(dir, "service.err.log"), "utf8"), /stderr line/);
     } finally {
-      execFileSync("taskkill", ["/PID", String(host.pid), "/T", "/F"], { stdio: "ignore" });
+      // Never throws: the host may have exited already, or a server child may exit mid-kill.
+      spawnSync("taskkill", ["/PID", String(host.pid), "/T", "/F"], { stdio: "ignore" });
+      // Until the killed host is gone its cwd still holds the dir, and removing it fails with EPERM.
+      await hostExit;
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
   });
