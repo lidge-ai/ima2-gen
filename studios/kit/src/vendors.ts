@@ -62,6 +62,7 @@ export const VENDOR_NAMES: Readonly<Record<string, string>> = {
   "black-forest-labs": "Black Forest Labs",
   ideogram: "Ideogram",
   recraft: "Recraft",
+  imagineart: "ImagineArt",
   pixverse: "PixVerse",
   heygen: "HeyGen",
   "sand-ai": "Sand AI",
