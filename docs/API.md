@@ -436,8 +436,11 @@ The file is saved as `.svg` with a rasterized `.svg.thumb.jpg`; the sidecar keep
 | `SVG_OPTIONS_WITHOUT_SVG` | SVG options with another format |
 | `IMAGE_FEATURE_NOT_ENABLED` | the project lacks SVG output or SVG model selection |
 
-A transparent background preset combined with `format: "svg"` is rejected today by the
-existing `TRANSPARENT_FORMAT_CONFLICT` check.
+With `backgroundPreset: "transparent"`, ima2 requests [transparent SVG output](https://developers.openai.com/api/docs/guides/image-prompting?model=gpt-image-2.6)
+using `background: "transparent"` and `output_format: "svg"`. It renders the sanitized
+document to check for transparency. A fully opaque result fails with
+`TRANSPARENT_RESULT_OPAQUE` before saving. The saved image remains editable SVG.
+JPEG and GIF still return `TRANSPARENT_FORMAT_CONFLICT` for this preset.
 
 API-key requests carry `safety_identifier`: a SHA-256 hash of a random per-install id
 stored in `<configDir>/install-id`. Disable it with `IMA2_API_SAFETY_IDENTIFIER=0` or

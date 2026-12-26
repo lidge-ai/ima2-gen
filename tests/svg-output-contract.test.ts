@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import sharp from "sharp";
 import { executionTestProcess } from "./_executionTestProcess.ts";
@@ -8,6 +8,7 @@ import { openRouteHarness, type RouteHarness } from "./_executionRouteHarness.ts
 
 const BASE = { prompt: "Flat vector fox logo", quality: "low", size: "1024x1024",
   webSearchEnabled: false, provider: "api", imageToolModel: "gpt-image-2.6-sunburst", format: "svg" };
+const TRANSPARENT_BASE = { ...BASE, backgroundPreset: "transparent" };
 const UPSTREAM_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script><rect width="10" height="10" fill="#f60" onclick="x()"/></svg>';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   { status, headers: { "content-type": "application/json" } });
@@ -75,6 +76,52 @@ if (executionTestProcess(import.meta.url)) describe("SVG output contract", { con
         await new Promise((resolve) => setTimeout(resolve, 200));
         await stat(join(f.generatedDir, `${result.filename}.thumb.jpg`));
       });
+    });
+  });
+
+  it("keeps transparent SVG on Images and saves the verified, sanitized XML", async () => {
+    const svg = UPSTREAM_SVG.replace('width="10"', 'width="6"');
+    const transparent = () => json({ data: [{ b64_json: Buffer.from(svg).toString("base64") }] });
+    await harness.run("classic", { upstream: transparent }, async (f) => {
+      const cfg = f.ctx.config.apiProvider as { imageTransport: string };
+      const previous = cfg.imageTransport;
+      cfg.imageTransport = "responses";
+      try {
+        const response = await f.post({ ...TRANSPARENT_BASE, imageToolModel: "gpt-image-2.6-flare", complexity: "low" });
+        const result = await response.json();
+        await f.waitSettled();
+        assert.equal(response.status, 200, JSON.stringify(result));
+        assert.equal(f.calls.length, 1);
+        assert.equal(f.calls[0]!.url, "https://api.openai.com/v1/images/generations");
+        const body = JSON.parse(f.calls[0]!.body);
+        assert.equal(body.background, "transparent");
+        assert.equal(body.output_format, "svg");
+        assert.equal(body.complexity, "low");
+        for (const field of ["stream", "partial_images", "output_compression", "frame_count"]) assert.ok(!(field in body));
+        assert.match(result.filename, /\.svg$/);
+        assert.ok(result.image.startsWith("data:image/svg+xml;base64,"));
+        const saved = await readFile(join(f.generatedDir, result.filename), "utf8");
+        assert.match(saved, /<rect width="6"/);
+        assert.doesNotMatch(saved, /script|onclick|alert/);
+        assert.equal(Buffer.from(result.image.split(",")[1], "base64").toString("utf8"), saved);
+        const sidecar = JSON.parse(await readFile(join(f.generatedDir, result.filename + ".json"), "utf8"));
+        assert.equal(sidecar.format, "svg");
+        assert.equal(sidecar.backgroundPreset, "transparent");
+      } finally {
+        cfg.imageTransport = previous;
+      }
+    });
+  });
+
+  it("refuses a fully painted transparent SVG before saving anything", async () => {
+    await harness.run("classic", { upstream }, async (f) => {
+      const response = await f.post(TRANSPARENT_BASE);
+      const result = await response.json();
+      await f.waitSettled();
+      assert.equal(response.status, 502);
+      assert.equal(result.code ?? result.error?.code, "TRANSPARENT_RESULT_OPAQUE");
+      assert.equal(f.calls.length, 1);
+      assert.deepEqual(await readdir(f.generatedDir), []);
     });
   });
 

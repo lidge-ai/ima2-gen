@@ -25,15 +25,16 @@
  * OpenAI's 2026-08-21 preview announcement, and so does GPT OAuth since it
  * renders through the Codex Images API (lib/oauthImages.ts, verified
  * 2026-09-25), so `supportsForcedTransparent` lets those callers opt into the
- * strict parameter. The hosted-tool path (API key lane) still uses `auto`.
+ * strict parameter. API raster requests retain `auto`. The 2.6 SVG path always
+ * uses the Image API and explicitly requests a transparent canvas.
  */
 import type { BackgroundPreset } from "./backgroundPresets.js";
 
 export const VALID_BACKGROUND_VALUES = ["auto", "opaque", "transparent"] as const;
 export type BackgroundValue = (typeof VALID_BACKGROUND_VALUES)[number];
 
-/** Formats that can carry an alpha channel. JPEG cannot. */
-export const ALPHA_CAPABLE_FORMATS = ["png", "webp"] as const;
+/** Formats eligible for transparency. SVG is restricted by resolveImageOutput. */
+export const ALPHA_CAPABLE_FORMATS = ["png", "webp", "svg"] as const;
 export type AlphaCapableFormat = (typeof ALPHA_CAPABLE_FORMATS)[number];
 
 export interface ImageBackgroundParams {
@@ -184,7 +185,7 @@ export function resolveImageBackgroundParams(
   const outputFormat: AlphaCapableFormat = isAlphaCapableFormat(requested) ? requested : "png";
 
   return {
-    background: input.supportsForcedTransparent ? "transparent" : "auto",
+    background: outputFormat === "svg" || input.supportsForcedTransparent ? "transparent" : "auto",
     outputFormat,
   };
 }

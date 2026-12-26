@@ -70,8 +70,10 @@ describe("OAuth path never forces background:transparent", () => {
   });
 
   it("honors an explicit alpha-capable format", () => {
-    const params = resolveImageBackgroundParams({ preset: "transparent", requestedFormat: "webp" });
-    assert.equal(params?.outputFormat, "webp");
+    for (const format of ["webp", "svg"] as const) {
+      const params = resolveImageBackgroundParams({ preset: "transparent", requestedFormat: format });
+      assert.equal(params?.outputFormat, format);
+    }
   });
 
   it("never resolves to jpeg, which cannot hold alpha", () => {
@@ -90,7 +92,7 @@ describe("jpeg + transparent conflict guard (activation)", () => {
   });
 
   it("stays silent for alpha-capable formats and unset formats", () => {
-    for (const format of ["png", "webp", undefined, null, ""]) {
+    for (const format of ["png", "webp", "svg", undefined, null, ""]) {
       assert.equal(validateTransparentFormat("transparent", format), null);
     }
   });
@@ -103,8 +105,13 @@ describe("jpeg + transparent conflict guard (activation)", () => {
   it("classifies formats correctly", () => {
     assert.equal(isAlphaCapableFormat("png"), true);
     assert.equal(isAlphaCapableFormat("webp"), true);
+    assert.equal(isAlphaCapableFormat("svg"), true);
     assert.equal(isAlphaCapableFormat("jpeg"), false);
     assert.equal(isAlphaCapableFormat(undefined), false);
+  });
+
+  it("keeps transparent GIF unsupported", () => {
+    assert.equal(validateTransparentFormat("transparent", "gif")?.code, "TRANSPARENT_FORMAT_CONFLICT");
   });
 });
 
