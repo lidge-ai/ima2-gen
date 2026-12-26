@@ -1,4 +1,4 @@
-import { chooseRoute, type CatalogModel } from "@ima2/studio-kit";
+import { chooseRoute, type CatalogModel, type MediaRoutingPolicy } from "@ima2/studio-kit";
 
 /** One row of the cut list on screen; id keeps a row's fields with it while rows move. */
 export interface Cut {
@@ -18,8 +18,8 @@ export const newCut = (durationSec = START_SEC): Cut => ({ id: ++serial, prompt:
  * The lengths one shot can have with a model: its listed lengths in order, or null when it lists none.
  * The server reads them from the route the model runs on when none is chosen, so this does too.
  */
-export function shotLengths(model: CatalogModel | undefined): readonly number[] | null {
-  const choice = model ? chooseRoute(model) : undefined;
+export function shotLengths(model: CatalogModel | undefined, policy?: MediaRoutingPolicy): readonly number[] | null {
+  const choice = model ? chooseRoute(model, undefined, undefined, policy) : undefined;
   const params = model && choice && choice.kind !== "unavailable" ? (model.routeParams?.[choice.route.providerId] ?? model.params) : model?.params;
   const listed = params?.durationsSec;
   return listed && listed.length > 0 ? [...listed].sort((a, b) => a - b) : null;

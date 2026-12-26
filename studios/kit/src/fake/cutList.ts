@@ -54,7 +54,7 @@ export function planCuts(def: WireWorkflow, values: Record<string, unknown>, cat
   }
   // Like the server, the lengths are those of the route the model runs on when none is chosen.
   const spec = catalog.models.find((m) => m.id === model);
-  const choice = spec ? chooseRoute(spec) : undefined;
+  const choice = spec ? chooseRoute(spec, undefined, undefined, catalog.routingPolicy) : undefined;
   const params = spec && choice && choice.kind !== "unavailable" ? routeParamsFor(spec, choice.route.providerId) : spec?.params;
   const listed = [...(params?.durationsSec ?? [])].sort((a, b) => a - b);
   const [min, max] = listed.length ? [listed[0]!, listed[listed.length - 1]!] : [MIN_SHOT_SEC, KNOWN_MAX_SHOT_SEC[model] ?? 15];

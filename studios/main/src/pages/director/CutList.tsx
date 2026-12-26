@@ -63,7 +63,7 @@ function Length({ cut, index, listed, max, onChange }: { cut: Cut; index: number
 export function CutList({ form, spec, model }: Props) {
   const t = useT(CM);
   const { cuts, setCuts } = form;
-  const listed = shotLengths(model);
+  const listed = shotLengths(model, form.catalog?.routingPolicy);
   const key = listed?.join(",") ?? "";
   // A length the chosen model does not make moves to the nearest one it does, as the server would round it.
   useEffect(() => {

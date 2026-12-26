@@ -221,7 +221,7 @@ async function workflow(
   const fields = values as Record<string, unknown>;
   validateWorkflowFields(def.fields, fields);
   const selection = (data.selection ?? {}) as Record<string, unknown>;
-  const catalog = makeCatalog(keys.keyed);
+  const catalog = makeCatalog(keys.keyed, keys.routingPolicy);
   const render = (selection.models as Record<string, string> | undefined)?.render ?? def.slots.find((s) => s.name === "render")?.defaultModel ?? "";
   const cuts = planCuts(def, fields, catalog, render);
   if (cuts && !Array.isArray(cuts)) throw new Fault(400, "WORKFLOW_INPUT_INVALID", cuts.message, "invalid-request", cuts.field);

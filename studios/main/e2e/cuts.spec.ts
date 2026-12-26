@@ -141,3 +141,27 @@ test("cut list: a shot the model cannot make that long is said as the next thing
   await expect(page.getByRole("button", { name: /^Generate/ })).toBeDisabled();
   await expect(page.getByText(/Price estimate failed/)).toHaveCount(0);
 });
+
+test("cut list uses the server's default render route under cheapest routing", async ({ page }) => {
+  await page.route("**/api/media/catalog*", async (route) => {
+    const response = await route.fetch();
+    const catalog = await response.json();
+    catalog.routingPolicy = "cheapest";
+    const model = catalog.models.find((item: { id: string }) => item.id === "bytedance/seedance-2.5");
+    model.defaultRoute = "fal";
+    for (const row of model.routes) {
+      row.hasKey = true;
+      row.pricing = [{ unit: "second", usd: row.adapter === "fal" ? 0.01 : 0.1 }];
+      row.params.durationsSec = row.adapter === "fal" ? [6, 9] : [4, 5];
+    }
+    await route.fulfill({ response, json: catalog });
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Cut list" }).click();
+  await expect(shots(page).getByText("Seedance 2.5 makes shots of 6, 9 seconds.")).toBeVisible();
+  await expect(shots(page).getByRole("status")).toHaveText("2 shots · 12 s of 60 s");
+  const estimate = page.waitForRequest((r) => r.url().endsWith("/director-studio/estimate"));
+  await shots(page).getByRole("textbox", { name: "Shot 1" }).fill("Doors opening");
+  await shots(page).getByRole("textbox", { name: "Shot 2" }).fill("A quiet street");
+  expect((await estimate).postDataJSON().values.shots.map((shot: { durationSec: number }) => shot.durationSec)).toEqual([6, 6]);
+});
