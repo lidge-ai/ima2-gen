@@ -182,11 +182,17 @@ export function completeIdempotencyKey(
   if (!key) return;
   try {
     getDb()
-      .prepare("UPDATE idempotency_keys SET terminal_status = ?, terminal_payload = ? WHERE key = ?")
+      .prepare("UPDATE idempotency_keys SET terminal_status = ?, terminal_payload = ? WHERE key = ? AND terminal_status IS NULL")
       .run(status, JSON.stringify(payload), key);
   } catch (err: unknown) {
     logError("idempotency", "complete:error", err);
   }
+}
+
+/** Only the fresh preflight claim can be released. Active and completed jobs keep their keys. */
+export function releasePendingKey(key: string | null, requestId: string) {
+  if (key) getDb().prepare(`DELETE FROM idempotency_keys WHERE key=? AND request_id=? AND terminal_status IS NULL
+    AND NOT EXISTS (SELECT 1 FROM generation_keys WHERE key=?)`).run(key, requestId, key);
 }
 
 export function _resetForTests(): void {

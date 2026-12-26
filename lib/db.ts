@@ -190,6 +190,14 @@ function migrateSchema(database: Database.Database) {
 
     CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at);
 
+    -- Only keys admitted for this delivery share its result, even if unrelated
+    -- requests reused the same request ID in the same millisecond.
+    CREATE TABLE IF NOT EXISTS generation_keys (
+      key TEXT PRIMARY KEY REFERENCES idempotency_keys(key) ON DELETE CASCADE,
+      request_id TEXT NOT NULL REFERENCES generation_queue(request_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_generation_keys_request ON generation_keys(request_id);
+
     CREATE TABLE IF NOT EXISTS agent_sessions (
       id                 TEXT PRIMARY KEY,
       title              TEXT NOT NULL DEFAULT 'New Agent',

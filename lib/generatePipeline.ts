@@ -43,6 +43,7 @@ import {
   IdempotencyFingerprintConflict,
   IdempotencyKeyInvalid,
   readIdempotencyKey,
+  releasePendingKey,
 } from "./jobs/idempotency.js";
 export async function runGeneratePipeline(req: Request, res: Response, ctx: RuntimeContext) {
     const requestId = normalizeBodyRequestId(req.body?.requestId, req.id);
@@ -54,7 +55,10 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
     let finishErrorMessage: string | undefined;
     let finishMeta: Record<string, unknown> = {};
     let finishCanceled = false;
+    const resumed = recovery.getStore();
     let owner: string | undefined;
+    let replayPayload: Record<string, unknown> | undefined;
+    let onSettled: (() => void) | undefined;
     let jobOwned = false;
     const cancelController = new AbortController();
     const fail = (status: number, payload: Record<string, unknown>) => {
@@ -66,22 +70,22 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
       finishErrorMessage = typeof payload.error === "string" ? payload.error
         : typeof payload.message === "string" ? payload.message
         : finishErrorMessage;
-      // Recorded here rather than from an event subscriber: synchronous
-      // generation is the default and never publishes a terminal event.
-      completeIdempotencyKey(idempotencyKey, "error", { ...payload, status });
-      if (asyncMode && res.headersSent) {
-        // #151 stage 2: terminal failure carries the canonical envelope.
-        publishJobEvent(requestId, "error", { ...payload, status, requestId });
+      if (owner) {
+        replayPayload = { ...payload, status, requestId };
+        onSettled = () => publishJobEvent(requestId, "error", { ...payload, status, requestId });
         return;
       }
+      // A recovered preflight belongs to the recovery worker, even before startJob.
+      if (!resumed) completeIdempotencyKey(idempotencyKey, "error", { ...payload, status });
       return res.status(status).json(payload);
     };
     const succeed = (payload: Record<string, unknown>) => {
-      completeIdempotencyKey(idempotencyKey, "completed", payload);
-      if (asyncMode) {
-        publishJobEvent(requestId, "done", payload);
+      if (owner) {
+        replayPayload = payload;
+        onSettled = () => publishJobEvent(requestId, "done", payload);
         return;
       }
+      completeIdempotencyKey(idempotencyKey, "completed", payload);
       res.json(payload);
     };
     try {
@@ -93,7 +97,6 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
         const message = keyError instanceof Error ? keyError.message : "invalid Idempotency-Key";
         return res.status(400).json({ error: message, code: "IDEMPOTENCY_KEY_INVALID", requestId });
       }
-      const resumed = recovery.getStore();
       if (resumed) idempotencyKey = keyForRecovery(resumed);
       if (!resumed && idempotencyKey) {
         const fingerprint = fingerprintRequest(req.body);
@@ -372,6 +375,11 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
         },
       });
       if (started && isStartJobFailure(started)) {
+        if (started.code === "SERVER_DRAINING") {
+          if (!resumed) releasePendingKey(idempotencyKey, requestId);
+          idempotencyKey = null;
+          return fail(503, { error: "Server is draining", code: started.code, requestId });
+        }
         const status = started.code === "TOO_MANY_JOBS" ? 429 : 409;
         if (started.code === "TOO_MANY_JOBS") {
           res.setHeader("Retry-After", String(INFLIGHT_RETRY_AFTER_SECONDS));
@@ -739,7 +747,7 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
         requestId,
       });
     } finally {
-      if (jobOwned) finishJob(requestId, { owner,
+      if (jobOwned) finishJob(requestId, { owner, replayPayload, onSettled,
         canceled: finishCanceled,
         status: finishStatus,
         httpStatus: finishHttpStatus,

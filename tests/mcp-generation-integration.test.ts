@@ -404,3 +404,30 @@ test("higgsfield media inputs upload via media_upload path, never runway init_up
     assert.deepEqual(captured[0].referenceImages, [{ url: "media-uuid-2" }]);
   });
 });
+
+test("terminal MCP replay survives removal of temporary references without accepting invalid input", async () => {
+  const filename = "tmpref_0123456789abcdef_1.png";
+  const file = join(dir, "generated", filename);
+  writeFileSync(file, "image");
+  let uploads = 0;
+  const deps = { ...makeDeps(), upload: async () => { uploads++; return "https://example.invalid/image.png"; } };
+  await withApp(deps, async base => {
+    const requestId = "tmpref-replay";
+    const post = (extra = {}) => fetch(base + "/api/mcp/generate", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ requestId, kind: "video", provider: "runway", prompt: "fox", model: "seedance-2",
+        references: [{ filename }], ...extra }),
+    });
+    const done = waitForEvent(requestId, "done");
+    assert.equal((await post()).status, 202);
+    await done;
+    rmSync(file);
+    const replay = await post();
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json() as { idempotentReplay: boolean }).idempotentReplay, true);
+    assert.equal((await post({ requestId: "different" })).status, 400);
+    assert.equal((await post({ references: [{}] })).status, 400);
+    assert.equal((await post({ prompt: "" })).status, 400);
+    assert.equal(uploads, 1);
+  });
+});

@@ -208,7 +208,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
       });
       if (started && isStartJobFailure(started)) {
         finishStatus = "error";
-        finishHttpStatus = started.code === "TOO_MANY_JOBS" ? 429 : 409;
+        finishHttpStatus = started.code === "SERVER_DRAINING" ? 503 : started.code === "TOO_MANY_JOBS" ? 429 : 409;
         finishErrorCode = started.code;
         if (started.code === "TOO_MANY_JOBS") {
           res.setHeader("Retry-After", String(INFLIGHT_RETRY_AFTER_SECONDS));
@@ -219,7 +219,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
           started.code,
           started.code === "TOO_MANY_JOBS"
             ? "Too many concurrent generation jobs"
-            : "Request ID already in use",
+            : started.code === "SERVER_DRAINING" ? "Server is draining" : "Request ID already in use",
           parentNodeId,
           {},
           requestId,

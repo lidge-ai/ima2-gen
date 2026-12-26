@@ -1,3 +1,5 @@
+import { rateLimit } from "express-rate-limit";
+import { generationRatePolicy } from "../lib/jobs/generationRateLimit.js";
 import { startDelivery, beforeDispatch } from "../lib/generationQueue.js";
 import { recoverable } from "../lib/jobs/recovery.js";
 import { mkdir, readFile, unlink, writeFile } from "fs/promises";
@@ -136,7 +138,7 @@ async function trimStoryboardLeadIn(buffer: Buffer, requestId: string): Promise<
 
 export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
   const ctx = requireRuntimeContext(ctxRaw);
-  app.post("/api/video/generate", recoverable(app, "video", async (req: Request, res: Response) => {
+  app.post("/api/video/generate", rateLimit(generationRatePolicy), recoverable(app, "video", async (req: Request, res: Response) => {
     const requestId =
       typeof req.body?.requestId === "string" && req.body.requestId
         ? req.body.requestId
@@ -429,11 +431,11 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
           res.setHeader("Retry-After", String(INFLIGHT_RETRY_AFTER_SECONDS));
         }
         return fail(
-          started.code === "TOO_MANY_JOBS" ? 429 : 409,
+          started.code === "SERVER_DRAINING" ? 503 : started.code === "TOO_MANY_JOBS" ? 429 : 409,
           started.code,
           started.code === "TOO_MANY_JOBS"
             ? "Too many concurrent generation jobs"
-            : "Request ID already in use",
+            : started.code === "SERVER_DRAINING" ? "Server is draining" : "Request ID already in use",
         );
       }
       if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)

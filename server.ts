@@ -546,6 +546,8 @@ export async function startServer(overrides: StartServerOverrides = {}) {
     stopAgentQueueWorker();
     const drained = await waitForGenerationDrain(config.inflight.drainMs);
     if (!drained) logWarn("generation", "drain_timeout", { timeoutMs: config.inflight.drainMs });
+    // Revoke before teardown can reject a submitted OAuth or MCP operation.
+    releaseDeliveries();
     updateScheduler?.stop();
     unadvertise(ctx);
     try { oauthChild?.stop?.(); } catch { /* best-effort: OAuth child may already be stopped */ }
@@ -560,7 +562,6 @@ export async function startServer(overrides: StartServerOverrides = {}) {
       }),
       shutdownMcp: () => ctx.mcpConnectionManager?.shutdown() ?? Promise.resolve(),
     });
-    releaseDeliveries();
     closeDb();
   });
   process.on("exit", () => unadvertise(ctx));

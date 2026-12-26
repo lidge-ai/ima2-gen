@@ -10,6 +10,14 @@ import { registerGenerateRoutes } from "../routes/generate.ts";
 import { subscribe, _resetForTest as resetEventBus } from "../lib/eventBus.js";
 import { _resetForTests as resetInflight } from "../lib/inflight.js";
 
+import { claimNext, ownsClaim } from "../lib/generationQueue.js";
+import { resumeDelivery } from "../lib/jobs/recovery.js";
+import { lookupIdempotencyKey } from "../lib/jobs/idempotency.js";
+import { finishJob } from "../lib/inflight.js";
+import { runGeneratePipeline } from "../lib/generatePipeline.js";
+import { requireRuntimeContext } from "../lib/runtimeContext.js";
+import type { Request as HttpRequest, Response as HttpResponse } from "express";
+
 const FINAL_B64 = Buffer.from("classic async image").toString("base64");
 
 let originalFetch = globalThis.fetch;
@@ -117,4 +125,85 @@ test("/api/generate async mode returns before upstream completion and publishes 
     assert.equal(typeof done.image, "string");
     assert.equal(done.filename && typeof done.filename === "string", true);
   });
+});
+
+async function runClassic(id: string, key: string, prompt = "fox") {
+  const req = { body: { prompt, provider: "api", requestId: id, async: true },
+    get: (header: string) => header === "idempotency-key" ? key : undefined } as HttpRequest;
+  const response = {
+    statusCode: 200,
+    headersSent: false,
+    body: undefined as unknown,
+    status(code: number) { response.statusCode = code; return response; },
+    json(value: unknown) { response.headersSent = true; response.body = value; return response; },
+  };
+  const res = response as unknown as HttpResponse;
+  const ctx = requireRuntimeContext({ apiKey: "fixture", config: { storage: {
+    generatedDir: join(config.storage.configDir, "generated"),
+  } } });
+  await runGeneratePipeline(req, res, ctx);
+  return res.statusCode;
+}
+
+for (const timing of ["before", "before-settled", "late-error", "late-success"]) {
+  test(`classic lease loss: ${timing} preserves the replacement's key and terminal event`, async () => {
+    const id = "lease-" + timing;
+    const events: string[] = [];
+    let next: ReturnType<typeof claimNext>;
+    let calls = 0;
+    subscribe(ev => {
+      if (ev.jobId !== id) return;
+      if (ev.event === "done" || ev.event === "error") events.push(ev.event);
+      if (timing.startsWith("before") && ev.event === "phase" && !next) {
+        next = claimNext(Date.now() + 60_000);
+        if (timing === "before-settled") finishJob(id, { owner: next.owner_id, meta: { filename: "B.png" } });
+      }
+    });
+    globalThis.fetch = async () => {
+      calls++;
+      next = claimNext(Date.now() + 60_000);
+      await resumeDelivery(express(), next);
+      return timing === "late-success" ? sseResponse(imageEvents()) : new Response("failed", { status: 400 });
+    };
+    assert.equal(await runClassic(id, id), 202);
+    assert.ok(next);
+    assert.equal(calls, timing.startsWith("before") ? 0 : 1);
+    if (timing === "before") {
+      assert.ok(ownsClaim(id, next.owner_id));
+      assert.equal(lookupIdempotencyKey(id).terminalStatus, null);
+      finishJob(id, { owner: next.owner_id, meta: { filename: "B.png" } });
+    }
+    const saved = lookupIdempotencyKey(id);
+    if (timing.startsWith("before")) {
+      assert.equal(saved.terminalStatus, "completed");
+      assert.equal((saved.terminalPayload.meta as { filename: string }).filename, "B.png");
+      assert.deepEqual(events, []);
+    } else {
+      assert.equal(saved.terminalPayload.code, "GENERATION_OUTCOME_UNKNOWN");
+      assert.equal(saved.terminalPayload.status, 503);
+      assert.deepEqual(events, ["error"]);
+    }
+  });
+}
+
+test("active and terminal replay keys bind only to the matching classic delivery", async () => {
+  let calls = 0;
+  let activeStatus: number;
+  globalThis.fetch = async () => {
+    calls++;
+    activeStatus = await runClassic("aliases", "active-key");
+    return sseResponse(imageEvents());
+  };
+  assert.equal(await runClassic("aliases", "original-key"), 202);
+  assert.equal(activeStatus, 202);
+  assert.equal(await runClassic("aliases", "conflicting-key", "changed"), 409);
+  assert.equal(await runClassic("aliases", "terminal-key"), 200);
+  const original = lookupIdempotencyKey("original-key");
+  assert.equal(typeof original.terminalPayload.filename, "string");
+  for (const key of ["active-key", "terminal-key"]) {
+    assert.equal(await runClassic("new-id", key), 200);
+    assert.deepEqual(lookupIdempotencyKey(key).terminalPayload, original.terminalPayload);
+    assert.equal(await runClassic("new-id", key, "different"), 409);
+  }
+  assert.equal(calls, 1);
 });

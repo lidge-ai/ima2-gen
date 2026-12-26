@@ -269,7 +269,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
       });
       if (started && isStartJobFailure(started)) {
         finishStatus = "error";
-        finishHttpStatus = started.code === "TOO_MANY_JOBS" ? 429 : 409;
+        finishHttpStatus = started.code === "SERVER_DRAINING" ? 503 : started.code === "TOO_MANY_JOBS" ? 429 : 409;
         finishErrorCode = started.code;
         if (started.code === "TOO_MANY_JOBS") {
           res.setHeader("Retry-After", String(INFLIGHT_RETRY_AFTER_SECONDS));
@@ -277,7 +277,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         return respondMultimodeValidationError(res, requestId, asyncMode, finishHttpStatus, {
           error: started.code === "TOO_MANY_JOBS"
             ? "Too many concurrent generation jobs"
-            : "Request ID already in use",
+            : started.code === "SERVER_DRAINING" ? "Server is draining" : "Request ID already in use",
           code: started.code,
           status: finishHttpStatus,
           requestId,

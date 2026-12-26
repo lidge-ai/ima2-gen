@@ -166,3 +166,69 @@ test("a missing reference ends recovery before any provider submission", async (
   assert.equal(jobs.listTerminalJobs()[0].httpStatus, 410);
   assert.equal(jobs.listJobs().length, 0);
 });
+
+test("drain timeout revokes MCP ownership before transport shutdown rejects a pending call", async () => {
+  const { shutdownServerAndMcp } = await import("../lib/mcp/shutdown.js");
+  const requestId = "timeout-mcp";
+  const app = express();
+  const deferred = <T>() => {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const entered = deferred<void>();
+  const pending = deferred<never>();
+  registerMcpMediaRoutes(app, {
+    config: { storage: { generatedDir: join(dir, "generated") } },
+    mcpConnectionManager: { status: () => ({ state: "connected" }) } as never,
+  }, { execute: () => { entered.resolve(); return pending.promise; } });
+  jobs.startJob({ requestId, kind: "mcp-image", delivery: { body: { prompt: "tree", kind: "image" }, provider: "runway" } });
+  queue.releaseDeliveries();
+  const row = queue.claimNext();
+  const running = resumeDelivery(app, row);
+  await entered.promise;
+  drain.beginGenerationDrain();
+  assert.equal(await drain.waitForGenerationDrain(1), false);
+  queue.releaseDeliveries();
+  await shutdownServerAndMcp({ closeServer: async () => {}, shutdownMcp: async () => {
+    pending.reject(new Error("TRANSPORT_CLOSED"));
+    await running;
+  } });
+  assert.equal(readTerminalJob(requestId, 0), null);
+  const replacement = queue.claimNext();
+  assert.ok(replacement?.dispatched);
+  await resumeDelivery(app, replacement);
+  assert.equal(readTerminalJob(requestId, 0)?.errorCode, "GENERATION_OUTCOME_UNKNOWN");
+});
+
+for (const path of ["/api/generate", "/api/generate/multimode", "/api/node/generate", "/api/video/generate", "/api/mcp/generate"]) {
+  test(`preflight drain: ${path} returns retryable 503 without retaining a new key`, async () => {
+    const app = express();
+    app.use(express.json());
+    const ctx = { apiKey: "fixture", xaiApiKey: "fixture",
+      mcpConnectionManager: { status: () => ({ state: "connected" }) } as never };
+    (await import("../routes/generate.js")).registerGenerateRoutes(app, ctx);
+    (await import("../routes/multimode.js")).registerMultimodeRoutes(app, ctx);
+    (await import("../routes/nodes.js")).registerNodeRoutes(app, ctx);
+    (await import("../routes/video.js")).registerVideoRoutes(app, ctx);
+    registerMcpMediaRoutes(app, ctx);
+    drain.beginGenerationDrain();
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await new Promise<void>((resolve) => server.once("listening", resolve));
+      const { port } = server.address() as import("node:net").AddressInfo;
+      const provider = path.includes("video") ? "grok-api" : path.includes("mcp") ? "runway" : "api";
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: "POST", headers: { "content-type": "application/json", "idempotency-key": "drain-key" },
+        body: JSON.stringify({ prompt: "fox", provider, async: true, kind: "image", requestId: "drain-test" }),
+      });
+      const result = await response.json() as { code?: string; error?: { code?: string } };
+      assert.equal(response.status, 503, JSON.stringify(result));
+      assert.equal(result.code ?? result.error?.code, "SERVER_DRAINING");
+      assert.equal((await import("../lib/jobs/idempotency.js")).lookupIdempotencyKey("drain-key"), null);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+}

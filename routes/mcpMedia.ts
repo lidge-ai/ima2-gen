@@ -1,4 +1,4 @@
-import { startDelivery, beforeDispatch } from "../lib/generationQueue.js";
+import { startDelivery, beforeDispatch, existingDelivery } from "../lib/generationQueue.js";
 import { recoverable } from "../lib/jobs/recovery.js";
 // MCP media generation route (050 WP5). SINGLE persistence owner for MCP
 // results: temp download -> generatedDir move -> STRICT sidecar (atomicWriteJson;
@@ -366,6 +366,15 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
       return res.status(409).json({ error: { code: "MCP_NOT_CONNECTED", message: `connect ${adapter.provider} first` } });
     }
 
+    // A matching terminal request was already validated on admission. Its
+    // temporary files may have been released; never re-open them for a replay.
+    const suppliedId = req.body?.requestId;
+    if (typeof suppliedId === "string" && suppliedId) {
+      const prior = existingDelivery(suppliedId, `mcp-${kind}`, { body: req.body, provider: adapter.provider });
+      if (prior?.ok && prior.state === "terminal") {
+        return res.status(200).json({ requestId: suppliedId, idempotentReplay: true, state: prior.state, code: prior.errorCode });
+      }
+    }
     // Mixed-chain start frame (060): local gallery image -> containment check ->
     // upload -> provider-hosted URL. Recorded as generic parent lineage.
     let parentFilename: string | null = null;
@@ -487,6 +496,7 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
     }
     const started = startJob({ delivery: { body: req.body, provider: adapter.provider }, requestId, kind: `mcp-${kind}`, prompt, meta: { provider: adapter.provider, model: model ?? null, ...(characterElementId ? { characterElementId } : {}) } });
     if (started && isStartJobFailure(started)) {
+      if (started.code === "SERVER_DRAINING") return res.status(503).json({ error: { code: started.code, message: "Server is draining" } });
       return res.status(started.code === "TOO_MANY_JOBS" ? 429 : 409).json({ error: { code: started.code, message: "cannot start job" } });
     }
     if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)

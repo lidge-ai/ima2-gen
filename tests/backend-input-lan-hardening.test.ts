@@ -44,7 +44,7 @@ const { assertLanAccessConfiguration, buildApp, isLoopbackHost } = await import(
 
 async function listen(app: ReturnType<typeof buildApp>): Promise<{ base: string; close: () => Promise<void> }> {
   const server = createServer(app);
-  server.once("close", app.locals.disposeLocalLanAccess);
+  if (app.locals.disposeLocalLanAccess) server.once("close", app.locals.disposeLocalLanAccess);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
@@ -130,6 +130,41 @@ test("non-loopback API access requires the configured LAN token", async () => {
   }
 });
 
+const generationPaths = ["/api/generate", "/api/generate/multimode", "/api/node/generate", "/api/video/generate"];
+
+test("standalone generation routes enforce the mutation allowance before preflight", async () => {
+  const { default: express } = await import("express");
+  const ctx = createTestRuntimeContext({ config });
+  const app = express();
+  app.use(express.json());
+  (await import("../routes/generate.js")).registerGenerateRoutes(app, ctx);
+  (await import("../routes/multimode.js")).registerMultimodeRoutes(app, ctx);
+  (await import("../routes/nodes.js")).registerNodeRoutes(app, ctx);
+  (await import("../routes/video.js")).registerVideoRoutes(app, ctx);
+  const standalone = createServer(app);
+  await new Promise<void>((resolve) => standalone.listen(0, "127.0.0.1", resolve));
+  const standaloneAddress = standalone.address() as import("node:net").AddressInfo;
+  const running = { base: `http://127.0.0.1:${standaloneAddress.port}`, close: () => new Promise<void>((resolve) => standalone.close(() => resolve())) };
+  try {
+    for (const path of generationPaths) {
+      for (let i = 0; i <= API_REQUEST_POLICY.mutations; i++) {
+        const response = await fetch(running.base + path, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ prompt: "", async: true, provider: "invalid" }),
+        });
+        if (i < API_REQUEST_POLICY.mutations) {
+          assert.equal(response.status, 400, path);
+          await response.arrayBuffer();
+        } else {
+          assert.equal(response.status, 429, path);
+          assert.equal((await response.json()).error.code, "API_RATE_LIMITED");
+          assert.ok(Number(response.headers.get("retry-after")) > 0);
+        }
+      }
+    }
+  } finally { await running.close(); }
+});
+
 test("real app rejects exhausted mutation allowance before JSON parsing", async () => {
   const localConfig = { ...config, server: { ...config.server, host: "127.0.0.1" } };
   const running = await listen(buildApp(createTestRuntimeContext({ config: localConfig })));
@@ -141,12 +176,14 @@ test("real app rejects exhausted mutation allowance before JSON parsing", async 
       assert.equal(response.status, 404);
       await response.arrayBuffer();
     }
-    const denied = await fetch(`${running.base}/api/generate`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: "{invalid-json",
-    });
-    assert.equal(denied.status, 429, "parser would return400 if admission ran after it");
-    assert.equal((await denied.json()).error.code, "API_RATE_LIMITED");
-    assert.ok(Number(denied.headers.get("retry-after")) > 0);
+    for (const path of generationPaths) {
+      const denied = await fetch(running.base + path, {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{invalid-json",
+      });
+      assert.equal(denied.status, 429, path);
+      assert.equal((await denied.json()).error.code, "API_RATE_LIMITED");
+      assert.ok(Number(denied.headers.get("retry-after")) > 0);
+    }
     const read = await fetch(`${running.base}/api/health`);
     assert.equal(read.status, 200, "read allowance remains available");
     await read.arrayBuffer();

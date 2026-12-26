@@ -250,6 +250,8 @@ export function updateJobAdmission(requestId: string | null | undefined, { promp
 }
 
 interface FinishJobOptions {
+  replayPayload?: Record<string, unknown> | undefined;
+  onSettled?: (() => void) | undefined;
   owner?: string | undefined;
   canceled?: boolean | undefined;
   status?: string | undefined;
@@ -267,7 +269,7 @@ function recordFinishedJob(job: InflightJob, options: FinishJobOptions, finished
     meta: { ...job.meta, ...(options.meta || {}) },
   };
   if (options.owner || hasDelivery(job.requestId)) {
-    if (!settleDelivery(snapshot, options.owner)) return false;
+    if (!settleDelivery(snapshot, options.owner, options.replayPayload)) return false;
   } else {
     persistTerminalJob(snapshot);
   }
@@ -308,6 +310,7 @@ export function finishJob(requestId: string | null | undefined, options: FinishJ
   abortControllers.delete(requestId);
   controllerRegisteredAt.delete(requestId);
   reapTerminalJobs();
+  options.onSettled?.();
   return true;
 }
 
