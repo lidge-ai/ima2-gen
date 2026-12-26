@@ -5,7 +5,7 @@ import { Select, type SelectGroup } from "../controls/Select";
 import { useLaneCatalog } from "../../hooks/useLaneCatalog";
 import { getLaneCatalogSnapshot, type LaneCatalogSnapshot } from "../../lib/laneCatalog";
 import { COMFY_VIDEO_VALUE_PREFIX } from "../../lib/imageModels";
-import { PROVIDER_SURFACE_SUPPORT } from "../../generated/providers";
+import { providerFacts, PROVIDER_SURFACE_SUPPORT } from "../../generated/providers";
 import { deriveComfyDisplay, comfyDisplayMessageKey, isComfyModelAvailable, type ComfyDisplay } from "../../lib/comfyDisplay";
 import type { Provider } from "../../types";
 
@@ -31,7 +31,7 @@ function workflowChoices(snapshot: LaneCatalogSnapshot, display: ComfyDisplay, v
 
 function chooseWorkflow(next: string, context: { provider: Provider; mcpProvider: string | null }) {
   const current = useAppStore.getState();
-  if (current.provider !== "comfy" || current.mcpProvider || current.provider !== context.provider
+  if (!providerFacts(current.provider)?.runtime || current.mcpProvider || current.provider !== context.provider
     || (current.mcpProvider ?? null) !== context.mcpProvider) return;
   const video = next.startsWith(COMFY_VIDEO_VALUE_PREFIX);
   const id = video ? next.slice(COMFY_VIDEO_VALUE_PREFIX.length) : next;
@@ -53,7 +53,7 @@ export function ComfyGenerationControls() {
   const display = deriveComfyDisplay(snapshot, { comfyWorkflow, comfyVideoWorkflow });
   const value = comfyVideoWorkflow ? `${COMFY_VIDEO_VALUE_PREFIX}${comfyVideoWorkflow}` : comfyWorkflow ?? "";
   const groups = workflowChoices(snapshot, display, value, t);
-  if (provider !== "comfy" || mcpProvider) return null;
+  if (!providerFacts(provider)?.runtime || mcpProvider) return null;
   return (
     <div className="option-group comfy-generation-controls" data-testid="comfy-generation-controls" aria-busy={snapshot.phase === "loading"}>
       <label className="section-title" htmlFor={selectId}>{t("comfy.workflowsTitle")}</label>

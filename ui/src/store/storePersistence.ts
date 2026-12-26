@@ -1,6 +1,6 @@
 import { GIF_FRAME_COUNT_RANGE, GIF_FRAME_DURATION_RANGE, isImageComplexity, isImageOutputKind, isImageToolModel, normalizeImageQuality } from "../lib/imageModels";
 import type { CanvasExportBackground, HexColor } from "../types/canvas";
-import { isCoreProviderId } from "../generated/providers";
+import { providerFacts, isCoreProviderId } from "../generated/providers";
 import type {
   Count,
   ComposerInsertedPromptSnapshot,
@@ -399,7 +399,7 @@ export function loadGenerationDefaults(): GenerationDefaults {
       out.mcpParameters = normalizeMcpParameters(parsed.mcpParameters);
     }
     if ("imageToolModel" in parsed) {
-      out.imageToolModel = parsed.provider === "api" && isImageToolModel(parsed.imageToolModel) ? parsed.imageToolModel : null;
+      out.imageToolModel = providerFacts(parsed.provider)?.imageTools && isImageToolModel(parsed.imageToolModel) ? parsed.imageToolModel : null;
     }
     if ("complexity" in parsed) out.complexity = isImageComplexity(parsed.complexity) ? parsed.complexity : null;
     if ("imageOutputKind" in parsed) out.imageOutputKind = isImageOutputKind(parsed.imageOutputKind) ? parsed.imageOutputKind : "still";

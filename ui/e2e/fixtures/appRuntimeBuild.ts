@@ -59,7 +59,7 @@ async function sources(root: string): Promise<{ head: string; files: SourceFile[
 export function selectRuntimeSourcePaths(tracked: readonly string[]): string[] {
   const exact = new Set(["server.ts", "config.ts", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.build.json", "tsconfig.bin.json",
     ...RUNTIME_GUARDS.map((name) => "ui/e2e/fixtures/" + name)]);
-  const paths = tracked.filter((path) => exact.has(path) || /^(?:lib|routes|bin|types)\/.*\.ts$/.test(path));
+  const paths = tracked.filter((path) => exact.has(path) || path === "packages/provider-agy/index.ts" || /^(?:lib|routes|bin|types)\/.*\.ts$/.test(path));
   for (const path of exact) if (!paths.includes(path)) return fail("E2E_SOURCE_MISSING");
   for (const path of paths) {
     if (!safeRelative(path)) return fail("E2E_SOURCE_PATH");

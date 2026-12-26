@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { isNaiV5Model, type NaiOptionOverrides } from "./naiOptions";
 
 /** The four state fields the payload builder reads. Declared narrowly so this
@@ -30,7 +31,7 @@ export function naiPayloadFields(
 ): Record<string, unknown> {
   const provider = lane.provider ?? s.provider;
   const imageModel = lane.imageModel ?? s.imageModel;
-  if (provider !== "nai") return {};
+  if (!providerFacts(provider)?.novelControls) return {};
 
   const o: NaiOptionOverrides = { ...s.naiOptionOverrides };
   // straight_alpha and qualityPresetId are V5-only. Model and options hydrate

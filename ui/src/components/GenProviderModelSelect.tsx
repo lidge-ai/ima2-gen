@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { MediaLogo } from "./media/MediaLogo";
 import { useEffect, useMemo, useState } from "react";
 import type { Provider } from "../types";
@@ -182,12 +183,11 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
   // This select is lane-scoped (onModelChange only sets the model): keep rows
   // for this lane so sibling-lane rows that share a model value (the Gemini
   // agy/api entries) can't shadow the right label or duplicate the list.
-  const coreModels = getImageModelOptionsForProvider(provider)
-    .filter((option) => option.providerHint === undefined || option.providerHint === provider);
+  const coreModels = getImageModelOptionsForProvider(provider);
   // An offline workflow stays listed but unselectable: removing it reads as
   // "my workflow disappeared", while leaving it live would start a generation
   // that is guaranteed to fail.
-  const comfyImageWorkflows = provider === "comfy"
+  const comfyImageWorkflows = providerFacts(provider)?.runtime
     ? comfyLane.image.map((entry: ComfyLaneModel) => ({
       id: entry.id,
       label: entry.description?.endsWith("(offline)") ? `${entry.label} — ${t("comfy.statusOffline")}` : entry.label,
@@ -197,7 +197,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
       reason: entry.lockReason,
     }))
     : [];
-  const comfyVideoWorkflows = provider === "comfy"
+  const comfyVideoWorkflows = providerFacts(provider)?.runtime
     ? comfyLane.video.map((entry: ComfyLaneModel) => ({
       id: entry.id,
       label: entry.description?.endsWith("(offline)") ? `${entry.label} — ${t("comfy.statusOffline")}` : entry.label,
@@ -222,7 +222,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
   const modelValue = mediaSelection ? `media:${mediaSelection.model}` : mcpProvider
     ? (mcpModel ? encodeMcpModelValue(mcpMediaKind, mcpModel) : "")
     : coreModelValue;
-  const isGptFamily = !mcpProvider && (provider === "oauth" || provider === "api") && !videoModel;
+  const isGptFamily = !mcpProvider && providerFacts(provider)?.openai && !videoModel;
   const mcpModelKnown = Boolean(
     mcpModel && (
       mcpCatalog.image.some((entry) => entry.id === mcpModel) ||
@@ -283,7 +283,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
       else applyMcpModel(value || null);
       return;
     }
-    if (current.provider === "comfy") {
+    if (providerFacts(current.provider)?.runtime) {
       const video = value.startsWith(COMFY_VIDEO_PREFIX);
       const id = video ? value.slice(COMFY_VIDEO_PREFIX.length) : value;
       const display = deriveComfyDisplay(currentSnapshot, video
@@ -310,7 +310,9 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
   const coreLaneIds = catalogLaneIds.length > 0
     ? catalogLaneIds
     : CORE_PROVIDER_OPTIONS.map((option) => option.value as string);
-  if (!coreLaneIds.includes("comfy")) coreLaneIds.push("comfy");
+  for (const option of CORE_PROVIDER_OPTIONS) {
+    if (providerFacts(option.value)?.runtime && !coreLaneIds.includes(option.value)) coreLaneIds.push(option.value);
+  }
   const providerGroups: SelectGroup<string>[] = [
     {
       label: t("mcp.coreProviders"),
@@ -388,7 +390,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
     // offering them under another lane would silently switch the provider.
     // Comfy has its own group and its own prefix for exactly that reason.
     const laneVideoCount = laneCatalog[provider]?.models.video.length ?? 0;
-    const providerSupportsVideo = (provider === "grok" || provider === "grok-api") && laneVideoCount > 0;
+    const providerSupportsVideo = providerFacts(provider)?.staticVideo && laneVideoCount > 0;
     modelGroups.push({
       label: t("mcp.imageModels"),
       // Comfy models are registered workflows, so they come from the live
@@ -397,7 +399,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
       // OptionsForProvider returns [] for comfy precisely so this branch is
       // the only source, instead of GPT rows leaking in under a ComfyUI
       // selection.
-      items: provider === "comfy"
+      items: providerFacts(provider)?.runtime
         ? comfyImageWorkflows.map((entry) => ({
           value: entry.id,
           label: entry.label,
@@ -409,7 +411,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
           label: option.shortLabel,
         })),
     });
-    if (provider === "comfy" && comfyVideoWorkflows.length > 0) {
+    if (providerFacts(provider)?.runtime && comfyVideoWorkflows.length > 0) {
       modelGroups.push({
         label: t("mcp.videoModels"),
         items: comfyVideoWorkflows.map((entry) => ({
@@ -450,7 +452,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
           value: coreModelValue,
           label: coreModelValue.includes(":") ? coreModelValue.split(":").slice(1).join(":") : coreModelValue,
           title: t("mcp.unavailable"),
-          ...(provider === "comfy" ? { disabled: true } : {}),
+          ...(providerFacts(provider)?.runtime ? { disabled: true } : {}),
         }],
       });
     }
@@ -462,7 +464,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
   if (modelGroups.length > 0) modelGroups.push({ items: [{ value: MEDIA_BROWSE, label: t("mediaPicker.browseAll") }] });
 
   const currentEffort = REASONING_EFFORT_OPTIONS.find((option) => option.value === reasoningEffort);
-  const comfyDisplay = provider === "comfy" && !mcpProvider
+  const comfyDisplay = providerFacts(provider)?.runtime && !mcpProvider
     ? deriveComfyDisplay(laneSnapshot, { comfyWorkflow, comfyVideoWorkflow })
     : null;
   const comfyCatalogMessage = comfyDisplay
@@ -500,7 +502,7 @@ export function GenProviderModelSelect({ compact = false }: { compact?: boolean 
         disabled={Boolean(unavailableReason)}
         placeholder={mcpProvider
           ? (modelsLoading ? t("mcp.loadingModels") : t("mcp.chooseModel"))
-          : provider === "comfy" ? t("mcp.chooseModel") : undefined}
+          : providerFacts(provider)?.runtime ? t("mcp.chooseModel") : undefined}
         triggerSub={!mediaSelection && isGptFamily && currentEffort ? currentEffort.shortLabel : undefined}
         portal
       />

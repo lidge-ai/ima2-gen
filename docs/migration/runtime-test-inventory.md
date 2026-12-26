@@ -184,6 +184,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/media-direct-google.test.ts`
 - `tests/media-direct-heygen.test.ts`
 - `tests/media-direct-ideogram.test.ts`
+- `tests/media-direct-imagineart.test.ts`
 - `tests/media-direct-kling-legacy.test.ts`
 - `tests/media-direct-kling.test.ts`
 - `tests/media-direct-l2-common.test.ts`

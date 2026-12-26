@@ -1,8 +1,7 @@
-/**
- * Adapter lookup (#150): seven lanes expose synchronous readiness and metadata.
- * NAI, MiniMax, Atlas Cloud and Comfy also own their image execution surfaces.
- * OAuth, Grok proxy and Antigravity await an async readiness contract.
- */
+import { createAgyAdapter } from "../../../packages/provider-agy/index.js";
+import { createOAuthAdapter } from "./oauth.js";
+import { createGrokAdapter } from "./grok.js";
+import { familyAdapter } from "./family.js";
 import type { RuntimeContext } from "../../runtimeContext.js";
 import type { CoreProviderId } from "../registry.js";
 import { createApiAdapter } from "./api.js";
@@ -16,7 +15,10 @@ import type { ProviderAdapterV1 } from "./types.js";
 
 type AdapterFactory = (ctx: RuntimeContext) => ProviderAdapterV1;
 
-const ADAPTER_FACTORIES: Partial<Record<CoreProviderId, AdapterFactory>> = {
+const ADAPTER_FACTORIES: Record<CoreProviderId, AdapterFactory> = {
+  oauth: createOAuthAdapter,
+  grok: createGrokAdapter,
+  agy: () => createAgyAdapter(familyAdapter),
   api: createApiAdapter,
   "grok-api": createGrokApiAdapter,
   "gemini-api": createGeminiApiAdapter,
@@ -26,15 +28,13 @@ const ADAPTER_FACTORIES: Partial<Record<CoreProviderId, AdapterFactory>> = {
   nai: createNaiAdapter,
 };
 
-export function getProviderAdapter(ctx: RuntimeContext, laneId: CoreProviderId): ProviderAdapterV1 | null {
-  const factory = ADAPTER_FACTORIES[laneId];
-  return factory ? factory(ctx) : null;
+export function getProviderAdapter(ctx: RuntimeContext, laneId: CoreProviderId): ProviderAdapterV1 {
+  return ADAPTER_FACTORIES[laneId](ctx);
 }
 
 /** Every registered adapter, so the contract suite covers new ones automatically. */
 export function listProviderAdapters(ctx: RuntimeContext): ProviderAdapterV1[] {
   return Object.values(ADAPTER_FACTORIES)
-    .filter((factory): factory is AdapterFactory => typeof factory === "function")
     .map((factory) => factory(ctx));
 }
 

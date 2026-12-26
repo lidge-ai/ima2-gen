@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import type { ImageComplexity, ImageOutputKind, ImageToolModel } from "../types";
 import { normalizeImageQuality } from "../lib/imageModels";
 import type { Provider, Quality, SizePreset, Format, Moderation, ImageModel, Count } from "../types";
@@ -355,7 +356,7 @@ export function setProviderImpl(provider: Provider, set: StoreSet, get: StoreGet
 }
 
 export function setImageToolModelImpl(imageToolModel: ImageToolModel | null, set: StoreSet, get: StoreGet): void {
-  if (get().provider !== "api") imageToolModel = null;
+  if (!providerFacts(get().provider)?.imageTools) imageToolModel = null;
   const quality = normalizeImageQuality(get().provider, imageToolModel, get().quality);
   saveGenerationDefaultsPatch({ imageToolModel, quality });
   set({ imageToolModel, quality });
@@ -517,7 +518,7 @@ export function resetNaiOptionsImpl(set: StoreSet): void {
 
 export function getResolvedSizeImpl(get: StoreGet): string {
   const { provider, sizePreset, customW, customH, grokAspectRatio, grokResolution } = get();
-  if (provider === "grok" || provider === "grok-api") {
+  if (providerFacts(provider)?.xai) {
     return `grok:${grokAspectRatio}:${grokResolution}`;
   }
   return sizePreset === "custom" ? `${customW}x${customH}` : sizePreset;

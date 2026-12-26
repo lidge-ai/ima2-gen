@@ -23,6 +23,7 @@ import { adapter as cartesia } from "./direct/cartesia.js";
 import { adapter as bfl } from "./direct/bfl.js";
 import { adapter as ideogram } from "./direct/ideogram.js";
 import { adapter as recraft } from "./direct/recraft.js";
+import { adapter as imagineart } from "./direct/imagineart.js";
 import { adapter as topazImage } from "./direct/topaz-image.js";
 import { adapter as stability } from "./direct/stability.js";
 import { adapter as openai } from "./direct/openai.js";
@@ -51,7 +52,7 @@ export const BUILTIN_MEDIA_ADAPTERS: readonly MediaProviderAdapter[] = [
   // L3 direct video, audio and avatar
   google, googleImage, googleVertex, xai, sync, heygen, veed, topazVideo, mirelo, elevenlabs, cartesia,
   // L4 direct image
-  bfl, ideogram, recraft, topazImage, stability, openai,
+  bfl, ideogram, recraft, imagineart, topazImage, stability, openai,
   // L1 aggregators (after every direct route)
   fal, replicate, wavespeed, openrouter, atlascloud, sume,
   // Local routes (the user's own server): keyless, with a catalog that changes while the server runs

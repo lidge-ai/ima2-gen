@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import type { GenerateItem, VideoContinuityLineage } from "../types";
 import { postVideoGenerateStream } from "../lib/api";
 import { addHistory } from "./storeGraphSave";
@@ -40,17 +41,17 @@ function selectedElementIds(state: AppState): string[] {
  * cannot do video keep folding to grok, which is the historical behavior.
  */
 function videoLaneFields(state: AppState): { provider: "grok" | "grok-api" | "comfy"; model?: string } {
-  if (state.provider === "comfy" && state.comfyVideoWorkflow) {
+  if (providerFacts(state.provider)?.runtime && state.comfyVideoWorkflow) {
     return { provider: "comfy", model: state.comfyVideoWorkflow };
   }
-  const provider = state.provider === "grok-api" ? "grok-api" : "grok";
+  const provider = providerFacts(state.provider)?.xaiKey ? "grok-api" : "grok";
   const model = typeof state.videoModelSelected === "string" ? state.videoModelSelected : undefined;
   return model ? { provider, model } : { provider };
 }
 
 function toPresetProvider(provider: AppState["provider"]): PresetProvider {
-  if (provider === "grok" || provider === "grok-api") return "grok";
-  if (provider === "gemini-api") return "gemini";
+  if (providerFacts(provider)?.xai) return "grok";
+  if (providerFacts(provider)?.googleApi) return "gemini";
   return "gpt";
 }
 
