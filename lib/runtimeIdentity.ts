@@ -2,7 +2,7 @@
  * Who launched this server and which boot it is.
  *
  * The launcher is derived from the environment each spawner already sets:
- * the desktop shell sets IMA2_DESKTOP=1, the launchd/systemd templates set
+ * the desktop shell sets IMA2_DESKTOP=1, the launchd/systemd/Task Scheduler templates set
  * IMA2_SERVICE=1 and `ima2 start` sets IMA2_LAUNCHER=background. Anything else
  * is a foreground `ima2 serve` (or a bare `node server.js`).
  *

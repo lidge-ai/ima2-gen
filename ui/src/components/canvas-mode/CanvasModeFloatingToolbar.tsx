@@ -1,3 +1,4 @@
+import { providerFacts } from "../../generated/providers";
 import { isImageToolModel } from "../../lib/imageModels";
 import { useAppStore } from "../../store/useAppStore";
 import { CanvasToolbar } from "./CanvasToolbar";
@@ -68,7 +69,7 @@ export function CanvasModeFloatingToolbar({
       onEditWithMask={() => void actions.handleEditWithMask()}
       canEditWithMask={annotations.boxes.length > 0}
       isEditingWithMask={canvasState.isEditingWithMask}
-      onEditWithMarkup={provider === "api" && isImageToolModel(imageToolModel)
+      onEditWithMarkup={providerFacts(provider)?.imageTools && isImageToolModel(imageToolModel)
         ? () => void actions.handleEditWithMarkup() : undefined}
       canEditWithMarkup={annotations.paths.length > 0 || annotations.boxes.length > 0}
       isEditingWithMarkup={canvasState.isEditingWithMarkup}

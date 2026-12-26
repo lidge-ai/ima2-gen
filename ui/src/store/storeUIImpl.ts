@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import type { VideoResolutionUI, GenerateItem } from "../types";
 import { cancelInflight } from "../lib/api";
 import { cancelMediaJob } from "../lib/mediaGenerate";
@@ -85,7 +86,7 @@ export function syncFromStorageImpl(set: StoreSet, get: StoreGet): void {
       inFlight: nextInflight,
       activeGenerations: nextInflight.length,
       ...nextSelection,
-      imageToolModel: nextSelection.provider === "api" ? nextGeneration.imageToolModel ?? null : null,
+      imageToolModel: providerFacts(nextSelection.provider)?.imageTools ? nextGeneration.imageToolModel ?? null : null,
       quality: normalizeImageQuality(nextSelection.provider, nextGeneration.imageToolModel, nextGeneration.quality ?? s.quality),
       videoDuration: nextVideo.duration,
       videoResolution: nextVideo.resolution as VideoResolutionUI,

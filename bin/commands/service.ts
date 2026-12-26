@@ -7,6 +7,7 @@ import { dieWithError } from "../lib/output.js";
 import {
   LAUNCHD_LABEL,
   SYSTEMD_UNIT,
+  WINDOWS_TASK,
   launchctlOutputIndicatesFailure,
   renderLaunchdPlist,
   renderSystemdUnit,
@@ -16,10 +17,14 @@ import {
 import {
   defaultRunner as run,
   guiDomain,
+  inspectManager,
   launchdPlistPath as plistPath,
   systemdUnitPath as unitPath,
+  windowsLauncherPath as launcherPath,
+  type ManagerState,
   type RunResult,
 } from "../lib/serviceManager.js";
+import { checkedTask, deleteTask, registerTask, removeWindowsArtifacts, runTask, stopWindowsTask } from "../lib/serviceWindows.js";
 import {
   corroborateByStartTime,
   escalateKill,
@@ -32,6 +37,7 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..", "..");
+const MANAGER_NAME: Partial<Record<NodeJS.Platform, string>> = { darwin: "launchd", win32: "Task Scheduler logon task" };
 
 function configDir(): string {
   return process.env.IMA2_CONFIG_DIR || join(homedir(), ".ima2");
@@ -205,6 +211,25 @@ function linuxInstall(): boolean {
   return true;
 }
 
+// ── Windows (Task Scheduler logon task) ──
+
+function winInstall(replace: boolean): boolean {
+  mkdirSync(logDir(), { recursive: true });
+  const r = registerTask(renderInput(), replace);
+  if (!r.ok) {
+    console.error(`  schtasks could not register or run the task: ${r.stderr.trim() || r.stdout.trim() || "unknown"}`);
+    return false;
+  }
+  writeState();
+  return true;
+}
+
+function describeTask(m: ManagerState): string {
+  if (m.state === "absent") return "✗ not registered";
+  if (m.state === "unknown") return `unknown (${m.reason})`;
+  return m.active ? `✓ running (server pid ${m.pid ?? "starting"})` : "registered, not running";
+}
+
 // ── shared flows ──
 
 /**
@@ -242,19 +267,19 @@ async function stopLiveServer(): Promise<void> {
   try { unlinkSync(advertisePath()); } catch { /* gone */ }
 }
 
+function refuseOtherServer(ownedPid: number | null = null): void {
+  const pid = Number(readAdvertise()?.pid);
+  if (pid > 0 && pid !== ownedPid && isProcessAlive(pid)) throw new Error("Another server is running. Stop it before starting the service.");
+}
+
 async function install(): Promise<void> {
-  if (process.platform === "win32") {
-    console.log("\n  Windows service management is not built in yet.");
-    console.log("  Register manually with Task Scheduler: run at logon,");
-    console.log(`  program: ${currentPaths().nodePath}`);
-    console.log(`  arguments: ${currentPaths().serverJs}\n`);
-    return;
-  }
-  // A manually-started server would fight the KeepAlive service over the port.
-  await stopLiveServer();
-  const ok = process.platform === "darwin" ? await macInstall() : linuxInstall();
+  const windows = process.platform === "win32";
+  const replace = windows && await stopWindowsTask(configDir(), advertisePath());
+  if (windows) refuseOtherServer();
+  else await stopLiveServer();
+  const ok = process.platform === "darwin" ? await macInstall() : windows ? winInstall(replace) : linuxInstall();
   if (!ok) { process.exitCode = 1; return; }
-  console.log(`\n  Service installed (${process.platform === "darwin" ? "launchd" : "systemd user unit"}).`);
+  console.log(`\n  Service installed (${MANAGER_NAME[process.platform] ?? "systemd user unit"}).`);
   const health = await waitForHealth(12_000);
   if (health.ok) {
     console.log(`  Server is up at ${health.entry?.url} (pid ${health.entry?.pid}).`);
@@ -269,10 +294,6 @@ async function install(): Promise<void> {
 }
 
 async function uninstall(): Promise<void> {
-  if (process.platform === "win32") {
-    console.log("\n  Windows service management is not built in yet — nothing to uninstall.\n");
-    return;
-  }
   if (process.platform === "darwin") {
     const drained = await macBootout();
     if (!drained) {
@@ -283,10 +304,13 @@ async function uninstall(): Promise<void> {
     run("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT]);
     try { unlinkSync(unitPath()); } catch { /* absent is fine */ }
     run("systemctl", ["--user", "daemon-reload"]);
+  } else if (process.platform === "win32") {
+    if (await stopWindowsTask(configDir(), advertisePath())) deleteTask();
+    else removeWindowsArtifacts();
   }
   try { unlinkSync(stateFile()); } catch { /* absent is fine */ }
-  await stopLiveServer();
-  console.log("\n  Service uninstalled. Server stopped.\n");
+  if (process.platform !== "win32") await stopLiveServer();
+  console.log(process.platform === "win32" ? "\n  Windows login service removed.\n" : "\n  Service uninstalled. Server stopped.\n");
 }
 
 async function start(): Promise<void> {
@@ -304,18 +328,31 @@ async function start(): Promise<void> {
     }
   } else if (process.platform === "linux") {
     run("systemctl", ["--user", "start", SYSTEMD_UNIT]);
+  } else if (process.platform === "win32") {
+    const task = checkedTask(configDir());
+    refuseOtherServer(task.state === "bound" ? task.pid : null);
+    const r = task.state === "bound" ? runTask() : null;
+    if (!r?.ok) {
+      console.error(r ? `\n  schtasks /Run failed: ${r.stderr.trim() || "unknown"}\n` : "\n  No service installed. Run 'ima2 service install' first.\n");
+      process.exitCode = 1;
+      return;
+    }
   }
   const health = await waitForHealth(12_000);
+  if (!health.ok && process.platform === "win32") process.exitCode = 1;
   console.log(health.ok ? `\n  Service started — ${health.entry?.url}\n` : "\n  Start issued; server not answering yet. See 'ima2 service logs'.\n");
 }
 
-/**
- * Stop the login service itself (bootout / systemctl stop), without touching
- * the server process: with KeepAlive, killing the pid just respawns it. Also
- * used by `ima2 stop --service` and the desktop takeover.
- */
+/** Stop the manager for the CLI and desktop takeover. Windows also needs to stop its child. */
 export async function stopServiceManager(): Promise<{ ok: boolean; message: string }> {
-  if (process.platform === "win32") return { ok: false, message: "Windows service management is not built in yet." };
+  if (process.platform === "win32") {
+    try {
+      if (!await stopWindowsTask(configDir(), advertisePath())) return { ok: false, message: "No Windows service is registered." };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
+    return { ok: true, message: "Service stopped (the logon task stays registered; 'ima2 service start' runs it again)." };
+  }
   if (process.platform === "darwin") {
     if (!(await macBootout())) {
       return {
@@ -337,17 +374,13 @@ async function stopSvc(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  await stopLiveServer();
+  if (process.platform !== "win32") await stopLiveServer();
   console.log(`\n  ${result.message}\n`);
 }
 
 async function status(): Promise<void> {
-  if (process.platform === "win32") {
-    console.log("\n  Windows service management is not built in yet; no status to report.\n");
-    return;
-  }
   const state = readState();
-  const installedArtifact = process.platform === "darwin" ? plistPath() : unitPath();
+  const installedArtifact = process.platform === "darwin" ? plistPath() : process.platform === "win32" ? launcherPath() : unitPath();
   const artifactExists = existsSync(installedArtifact);
   console.log("\n  ima2 service status\n");
   console.log(`  Artifact: ${installedArtifact} ${artifactExists ? "✓" : "✗ (not installed)"}`);
@@ -361,6 +394,8 @@ async function status(): Promise<void> {
       console.log("  Note: lingering is off — the service stops when you log out.");
       console.log("  Enable with: loginctl enable-linger $USER");
     }
+  } else if (process.platform === "win32") {
+    console.log(`  Task Scheduler (${WINDOWS_TASK}): ${describeTask(inspectManager())}`);
   }
   if (state) {
     const stale = serviceStateStale(state, { ...currentPaths(), configDir: configDir() });
@@ -398,7 +433,7 @@ function logs(args: string[]): void {
 }
 
 async function repair(): Promise<void> {
-  if (!readState() && !existsSync(plistPath()) && !existsSync(unitPath())) {
+  if (!readState() && !existsSync(plistPath()) && !existsSync(unitPath()) && !existsSync(launcherPath())) {
     console.error("\n  Nothing to repair — no service installed.\n");
     process.exitCode = 1;
     return;
@@ -413,10 +448,10 @@ const HELP = `
   ima2 service — run the server as a background service
 
   Subcommands:
-    install     Register (launchd/systemd), start now + on login, auto-restart
+    install     Register (launchd/systemd/Task Scheduler), start now + on login, auto-restart
     uninstall   Deregister, remove artifacts, stop the server
     start       Re-register a stopped service
-    stop        Stop and deregister until 'start' (KeepAlive-safe)
+    stop        Stop the service (Windows keeps the logon task registered)
     restart     stop + start
     status      Artifact / registration / state / live-server report
     logs [-n N] Show service logs (default 50 lines)
@@ -438,7 +473,7 @@ async function dispatchService(args: string[]): Promise<void> {
     case "uninstall": await uninstall(); break;
     case "start": await start(); break;
     case "stop": await stopSvc(); break;
-    case "restart": await stopSvc(); await start(); break;
+    case "restart": await stopSvc(); if (!process.exitCode) await start(); break;
     case "status": await status(); break;
     case "logs": logs(args.slice(1)); break;
     case "repair": await repair(); break;

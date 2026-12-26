@@ -1,21 +1,15 @@
-/**
- * Provider Adapter v1 (#150, phase 1).
- *
- * The capability registry answers who exists, what models they have, and what
- * limits apply. It is a control plane, not a plugin interface: runtime behavior
- * still lives in per-provider modules that routes reach into directly, so
- * adding a provider still touches core, routes, UI, and tests at once.
- *
- * This is the boundary that fixes that, starting with the parts a lane already
- * owns today: authentication state, its model list, and its own error
- * vocabulary. The optional preparation hook binds a typed execution surface;
- * callers keep cancellation, retry, and persistence lifecycle ownership.
- */
+/** All four surfaces use the same typed prepare/execute contract. The caller
+ * owns the job handle, persistence, cancellation and the decision to retry. */
 import type { RuntimeContext } from "../../runtimeContext.js";
 import type { ExecutionProgress, ImageExecutionRequest, PreparedImageExecution } from "../execution/types.js";
-import type { JobHandle } from "../../jobs/envelope.js";
 import type { CoreProviderId } from "../registry.js";
 import type { CoreProviderModel } from "../types.js";
+
+/** Results of probes owned by the host. Never pass tokens to a plugin. */
+export interface ReadinessSnapshot {
+  agyInstalled?: boolean;
+  grok?: { expired: boolean; refreshable: boolean };
+}
 
 export interface AuthResult {
   ok: boolean;
@@ -41,13 +35,11 @@ export interface ProviderError {
 export interface ProviderAdapterV1 {
   readonly laneId: CoreProviderId;
   /** Whether this lane can be used right now, read from the live runtime context. */
-  validateAuth(): AuthResult;
+  validateAuth(snapshot?: ReadinessSnapshot): AuthResult;
   /** Derived from the registry, never hand-written. */
   listModels(): readonly CoreProviderModel[];
   normalizeError(error: unknown): ProviderError;
-  prepareImageExecution?<R extends ImageExecutionRequest>(
+  prepareImageExecution<R extends ImageExecutionRequest>(
     ctx: RuntimeContext, request: R, progress?: ExecutionProgress,
   ): Promise<PreparedImageExecution<R["surface"]>>;
-  generateImage?(input: unknown): Promise<JobHandle>;
-  editImage?(input: unknown): Promise<JobHandle>;
 }

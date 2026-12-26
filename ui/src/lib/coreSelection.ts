@@ -1,5 +1,5 @@
 import type { ImageModel, Provider, VideoModel } from "../types";
-import { CORE_PROVIDER_IDS, IMAGE_MODEL_IDS, isCoreProviderId, PROVIDER_MODELS } from "../generated/providers";
+import { providerFacts, CORE_PROVIDER_IDS, IMAGE_MODEL_IDS, isCoreProviderId, PROVIDER_MODELS } from "../generated/providers";
 import { DEFAULT_IMAGE_MODEL, normalizeVideoModelValue } from "./imageModels";
 
 export interface CoreSelectionState {
@@ -50,8 +50,8 @@ const LEGACY_OPENAI_MODELS: Readonly<Record<string, ImageModel>> = {
 
 export function migrateCoreImageModel(provider: Provider, value: unknown): unknown {
   if (typeof value !== "string") return value;
-  if (provider === "oauth" || provider === "api") return LEGACY_OPENAI_MODELS[value] ?? value;
-  if (provider === "grok" || provider === "grok-api") return LEGACY_GROK_MODELS[value] ?? value;
+  if (providerFacts(provider)?.openai) return LEGACY_OPENAI_MODELS[value] ?? value;
+  if (providerFacts(provider)?.xai) return LEGACY_GROK_MODELS[value] ?? value;
   return value;
 }
 
@@ -82,7 +82,7 @@ function inferProvider(model: unknown, video: unknown): Provider {
 export function reconcileCoreSelection(input: CoreSelectionInput): CoreSelectionState {
   const provider = isCoreProviderId(input.provider)
     ? input.provider : inferProvider(input.imageModel, input.videoModelSelected);
-  if (provider === "comfy") {
+  if (providerFacts(provider)?.runtime) {
     const legacy = workflow(input.imageModel);
     return {
       provider,
@@ -98,7 +98,7 @@ export function reconcileCoreSelection(input: CoreSelectionInput): CoreSelection
   return {
     provider,
     imageModel: staticImage(provider, imageModel) ? imageModel : defaults[provider],
-    videoModelSelected: provider === "grok" || provider === "grok-api"
+    videoModelSelected: providerFacts(provider)?.xai
       ? normalizeVideoModelValue(input.videoModelSelected) : false,
     comfyWorkflow: null,
     comfyVideoWorkflow: null,
@@ -115,7 +115,7 @@ export function selectCoreProvider(
 ): CoreSelectionState {
   if (current.provider === provider) return current;
   if (!remembered) return reconcileCoreSelection({ provider, imageModel: current.imageModel });
-  if (provider === "comfy") {
+  if (providerFacts(provider)?.runtime) {
     return reconcileCoreSelection({
       provider, imageModel: current.imageModel,
       comfyWorkflow: remembered.image,
@@ -129,7 +129,7 @@ export function selectCoreProvider(
 }
 
 export function rememberCoreSelection(current: CoreSelectionState): RememberedCoreSelection {
-  if (current.provider === "comfy") {
+  if (providerFacts(current.provider)?.runtime) {
     return {
       kind: current.comfyVideoWorkflow ? "video" : "image",
       ...(current.comfyWorkflow ? { image: current.comfyWorkflow } : {}),
@@ -146,7 +146,7 @@ export function rememberCoreSelection(current: CoreSelectionState): RememberedCo
 export function coreImageRequestModel(current: {
   provider: Provider; imageModel: ImageModel; comfyWorkflow?: string | null;
 }): string | undefined {
-  return current.provider === "comfy" ? current.comfyWorkflow ?? undefined : current.imageModel;
+  return providerFacts(current.provider)?.runtime ? current.comfyWorkflow ?? undefined : current.imageModel;
 }
 
 /** Storage allowlist: no catalogs or availability probes, and no implicit defaults. */
@@ -160,10 +160,10 @@ export function filterCoreSelectionMemory(value: unknown): CoreSelectionMemory {
     const row = entry as Record<string, unknown>;
     if (row.kind !== "image" && row.kind !== "video") continue;
     const candidate = migrateCoreImageModel(provider, row.image);
-    const image = provider === "comfy" ? workflow(candidate)
+    const image = providerFacts(provider)?.runtime ? workflow(candidate)
       : staticImage(provider, candidate) ? candidate : null;
-    const video = provider === "comfy" ? workflow(row.video)
-      : provider === "grok" || provider === "grok-api" ? normalizeVideoModelValue(row.video) : false;
+    const video = providerFacts(provider)?.runtime ? workflow(row.video)
+      : providerFacts(provider)?.xai ? normalizeVideoModelValue(row.video) : false;
     out[provider] = { kind: row.kind, ...(image ? { image } : {}), ...(video ? { video } : {}) };
   }
   return out;

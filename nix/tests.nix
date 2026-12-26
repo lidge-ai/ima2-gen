@@ -1,5 +1,5 @@
 # The test suite as its own derivation, attached to the package as
-# `passthru.tests` (build with `nix build .#ima2-gen.tests`) and surfaced as a
+# `passthru.tests` (use `bash nix/check.sh` for Git history) and surfaced as a
 # flake check. Kept separate from the runnable package so it never slows down
 # `nix build .#ima2-gen` / `nix run`.
 #
@@ -15,6 +15,9 @@
   lib,
   stdenv,
   nodejs,
+  git,
+  python3,
+  coreutils,
   src,
   rootModules,
   uiModules,
@@ -24,14 +27,24 @@ stdenv.mkDerivation (finalAttrs: {
   version = (lib.importJSON (src + "/package.json")).version;
   inherit src;
 
-  nativeBuildInputs = [ nodejs ];
+  nativeBuildInputs = [ nodejs git python3 coreutils ];
 
   dontConfigure = true;
 
   buildPhase = ''
     runHook preBuild
     set -o pipefail
+    # The default TMPDIR contains the unpacked checkout. The database guard
+    # must still distinguish a path in the checkout from a temporary database.
+    export TMPDIR="$TMPDIR/test-tmp"
+    mkdir -p "$TMPDIR"
     export HOME="$TMPDIR"
+
+    bash nix/restore-test-history.sh
+
+    # The fixture deliberately spawns an absolute utility with an empty env.
+    substituteInPlace tests/_agyArtifactFixture.ts \
+      --replace-fail "/usr/bin/mkfifo" "${coreutils}/bin/mkfifo"
 
     ln -s ${rootModules}/node_modules node_modules
     ln -s ${uiModules}/node_modules ui/node_modules

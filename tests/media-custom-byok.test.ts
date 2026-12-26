@@ -15,6 +15,7 @@ import {
   type DnsLookupFn,
 } from "../lib/providers/media/custom/ssrf.ts";
 import {
+  validateCustomByokProviderInput,
   createCustomByokProvider,
   deleteCustomByokProvider,
   listCustomByokProviders,
@@ -125,6 +126,9 @@ test("store: presets, validation, polymorphic $ENV refs, masking, and atomic CRU
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
   assert.ok(CUSTOM_BYOK_PRESETS.some((p) => p.id === "together" && p.baseUrl === "https://api.together.xyz/v1"));
+  assert.ok(CUSTOM_BYOK_PRESETS.some((p) => p.id === "atlara"
+    && p.baseUrl === "https://api.atlara.ai/v1"
+    && p.docsUrl === "https://atlara.ai/api-docs-openapi-specification"));
   assert.ok(CUSTOM_BYOK_PRESETS.some((p) => p.id === "local-openai" && p.keyOptional && p.allowPrivateNetwork));
 
   await assert.rejects(() => createCustomByokProvider(configFile, {
@@ -551,4 +555,31 @@ test("PUT/DELETE /api/keys/:customId updates and clears customMediaProviders[idx
   assert.equal(delRes.status, 200);
   const savedAfterDel = await listCustomByokProviders(configFile);
   assert.equal(savedAfterDel[0]!.apiKey, undefined);
+});
+
+test("Atlara is an opt-in image preset with a distinct key and HTTPS endpoint", async () => {
+  const config = await validateCustomByokProviderInput({
+    id: "my-atlara", preset: "atlara", apiKey: "$ATLARA_API_KEY",
+    models: [{ id: "custom/one", upstreamId: "example/image", kind: "image" }],
+  }, { dnsLookup: publicDns });
+  assert.equal(config.route, "aggregator");
+  assert.equal(config.wireMode, "openai-images");
+  assert.ok(!config.allowPrivateNetwork && !config.keyOptional);
+  assert.equal(sanitizeCustomByokProvider(config, {}).hasApiKey, false);
+  const adapter = createOpenAICompatibleAdapter(config, { dnsLookup: publicDns });
+  let calls = 0;
+  const ctx = {
+    apiKey: "fixture-atlara",
+    fetch: (async (url, init) => {
+      calls++;
+      assert.equal(String(url), "https://api.atlara.ai/v1/images/generations");
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fixture-atlara");
+      assert.equal(JSON.parse(String(init?.body)).model, "example/image");
+      return Response.json({ data: [{ b64_json: "YWJj" }] });
+    }) satisfies typeof fetch,
+  };
+  const job = await adapter.submit(ctx, { model: "custom/one", task: "text-to-image", inputs: [], prompt: "sky" });
+  const state = await adapter.poll(ctx, job);
+  assert.equal(state.status, "succeeded");
+  assert.equal(calls, 1);
 });

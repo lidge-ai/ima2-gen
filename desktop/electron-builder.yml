@@ -29,6 +29,8 @@ files:
   - config.js
   - bin/**/*.js
   - lib/**/*.js
+  - packages/provider-agy/index.js
+  - packages/provider-agy/package.json
   - routes/**/*.js
   - ui/dist/**
   - studios/kit/assets/vendors/**

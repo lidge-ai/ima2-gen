@@ -1,3 +1,4 @@
+import { providerFacts } from "../../generated/providers";
 import { useI18n } from "../../i18n";
 import { useAppStore } from "../../store/useAppStore";
 import type { AssetGenBackgroundPreset } from "../../types";
@@ -19,7 +20,7 @@ export function BackgroundPresetPicker() {
   // Real alpha comes from the GPT image tool's background parameter. Grok has
   // no equivalent, so offering "transparent" there would promise a cutout the
   // lane cannot deliver.
-  const transparentAvailable = provider !== "grok" && provider !== "grok-api";
+  const transparentAvailable = !providerFacts(provider)?.xai;
   return (
     <div className="assetgen-field">
       <span className="assetgen-field__label" id="assetgen-bg-label">{t("assetGen.background")}</span>

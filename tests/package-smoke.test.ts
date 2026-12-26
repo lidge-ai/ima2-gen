@@ -19,6 +19,8 @@ const REQUIRED_SOURCE_PACK_FILES = [
   "integrations/comfyui/ima2_gen_bridge/nodes.py",
   "integrations/comfyui/ima2_gen_bridge/README.md",
   "lib/cardNewsTemplateStore.js",
+  "packages/provider-agy/index.js",
+  "packages/provider-agy/package.json",
   "lib/imageMetadata.js",
   "lib/imageMetadataStore.js",
   "lib/openDirectory.js",
@@ -52,6 +54,8 @@ const REQUIRED_RUNTIME_PACK_FILES = [
   "routes/cardNews.js",
   "routes/storage.js",
   "lib/cardNewsTemplateStore.js",
+  "packages/provider-agy/index.js",
+  "packages/provider-agy/package.json",
 ];
 
 let cachedPackManifest = null;

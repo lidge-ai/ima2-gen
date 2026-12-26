@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useI18n } from "../i18n";
@@ -101,7 +102,7 @@ export function ResultActions({ imageOverride = null, onAfterDeleteFocus }: Resu
   const canExportToComfy = Boolean(actionImage.filename) && !isAudio;
   const canAnimate = Boolean(actionImage.filename) && !isVideo && !isAudio;
   const canExtend = isVideo && Boolean(actionImage.filename);
-  const isGrokProvider = actionImage.provider === "grok" || actionImage.provider === "grok-api";
+  const isGrokProvider = providerFacts(actionImage.provider)?.xai;
   const providerUrlAlive = Boolean(
     isGrokProvider && !isVideo && actionImage.providerUrl && actionImage.createdAt &&
     Date.now() - actionImage.createdAt < PROVIDER_URL_TTL_MS,
@@ -129,7 +130,7 @@ export function ResultActions({ imageOverride = null, onAfterDeleteFocus }: Resu
         requestId,
         sourceVideoId: actionImage.filename,
         prompt: actionImage.prompt?.trim() || undefined,
-        provider: actionImage.provider === "grok-api" ? "grok-api" : "grok",
+        provider: providerFacts(actionImage.provider)?.xaiKey ? "grok-api" : "grok",
         model: actionImage.model ?? undefined,
       });
       if (!work) return;

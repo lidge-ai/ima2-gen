@@ -42,6 +42,16 @@ export const CUSTOM_BYOK_PRESETS: readonly CustomByokPreset[] = [
     docsUrl: "https://deepinfra.com/docs/openai_api",
   },
   {
+    id: "atlara",
+    label: "Atlara",
+    baseUrl: "https://api.atlara.ai/v1",
+    wireMode: "openai-images",
+    route: "aggregator",
+    authHeader: "bearer",
+    defaultEnvVar: "ATLARA_API_KEY",
+    docsUrl: "https://atlara.ai/api-docs-openapi-specification",
+  },
+  {
     id: "litellm",
     label: "LiteLLM Proxy",
     baseUrl: "http://127.0.0.1:4000/v1",

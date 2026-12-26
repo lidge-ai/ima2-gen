@@ -1,0 +1,6 @@
+{
+  "name": "@ima2/provider-agy",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js"
+}

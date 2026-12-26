@@ -45,6 +45,10 @@ test("poll maps pending, processing, completed and failed states", async () => {
   const ready = await adapter.poll(ctx, job);
   assert.equal(ready.status, "succeeded");
   if (ready.status === "succeeded") assert.equal(ready.outputs[0]?.url, "https://cdn.imagine.art/a.png");
+  if (ready.status === "succeeded") {
+    assert.equal(ready.outputs[0]?.downloadPolicy?.enforceSsrf, true);
+    assert.equal(ready.outputs[0]?.expiresAt, undefined);
+  }
   for (const expected of ["IMAGINEART_GENERATION_FAILED", "IMAGINEART_UNEXPECTED_STATUS"]) {
     const result = await adapter.poll(ctx, job);
     assert.equal(result.status, "failed");
@@ -72,8 +76,8 @@ test("rejects unsupported fields, inputs and options without fetching", async ()
   assert.equal(calls.length, 0);
 });
 
-test("HTTP errors classify and redact; 451 is moderation; key validation is a free read", async () => {
-  for (const [status, category] of [[401, "auth"], [402, "quota"], [429, "rate-limit"], [451, "moderation"]] as const) {
+test("HTTP errors classify and redact; 422 is moderation; key validation is a free read", async () => {
+  for (const [status, category] of [[401, "auth"], [402, "quota"], [429, "rate-limit"], [422, "moderation"]] as const) {
     const { ctx } = fake([{ status, body: { status: "error", code: 1000, message: KEY } }]);
     await assert.rejects(adapter.submit(ctx, request()), (err: unknown) => {
       const e = adapter.normalizeError(err);
@@ -96,4 +100,36 @@ test("the catalog lists imagineart-2.0 as a direct text-to-image route", () => {
   assert.equal(models.length, 1);
   assert.equal(models[0]?.id, "imagineart/imagineart-2.0");
   assert.deepEqual(models[0]?.tasks, ["text-to-image"]);
+});
+
+test("balance requires a successful envelope and never generates", async () => {
+  for (const body of [null, {}, { status: "error", message: KEY }, { status: "success", data: null }]) {
+    const { ctx, calls } = fake([{ body }]);
+    const verdict = await adapter.validateKey(ctx);
+    assert.equal(verdict.ok, false);
+    assert.ok(!JSON.stringify(verdict).includes(KEY));
+    assert.equal(calls[0]?.init.redirect, "error");
+    assert.equal(calls[0]?.init.method, "GET");
+  }
+});
+
+test("poll rejects mismatched jobs, credential echoes and unusable output URLs", async () => {
+  for (const data of [
+    { id: "other", status: "processing" }, { id: "gen", status: KEY },
+    ...["http://example.org/out", "https://u:p@example.org/out", "https://example.org/" + KEY].map(
+      url => ({ id: "gen", status: "completed", images: [{ url }] })),
+  ]) {
+    const { ctx } = fake([{ body: { status: "success", data } }]);
+    const state = await adapter.poll(ctx, { providerJobId: "gen" });
+    assert.equal(state.status, "failed");
+    assert.ok(!JSON.stringify(state).includes(KEY));
+  }
+});
+
+test("refuse invalid IDs, oversized prompts and missing credentials before network", async () => {
+  const { ctx, calls } = fake([]);
+  await assert.rejects(adapter.poll(ctx, { providerJobId: "../other" }));
+  await assert.rejects(adapter.submit(ctx, request({ prompt: "a".repeat(2001) })));
+  await assert.rejects(adapter.submit({ ...ctx, apiKey: "" }, request()));
+  assert.equal(calls.length, 0);
 });

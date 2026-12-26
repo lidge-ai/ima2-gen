@@ -218,7 +218,7 @@ test("nai forces one image and skips the multimode path", () => {
   // Hiding CountPicker is cosmetic on its own: the server fans n out into n
   // separate upstream calls, and a persisted multimode:true still steers
   // submission. Both must be behavioral.
-  assert.match(read("ui/src/store/storeGenImpl.ts"), /s\.provider === "nai" \? 1 : s\.count/);
+  assert.match(read("ui/src/store/storeGenImpl.ts"), /providerFacts\(s\.provider\)\?\.singleOutput \? 1 : s\.count/);
   assert.equal(effectiveCoreGenerationMode({ provider: "nai", uiMode: "classic", multimode: true }), "image");
 });
 
