@@ -1,3 +1,5 @@
+import { startDelivery, beforeDispatch, existingDelivery } from "../lib/generationQueue.js";
+import { recoverable } from "../lib/jobs/recovery.js";
 // MCP media generation route (050 WP5). SINGLE persistence owner for MCP
 // results: temp download -> generatedDir move -> STRICT sidecar (atomicWriteJson;
 // media rolled back on failure) -> thumbnail -> history invalidate -> done.
@@ -329,7 +331,7 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
     ...(depsPartial.adapters ? { adapters: depsPartial.adapters } : {}),
   };
 
-  app.post("/api/mcp/generate", async (req: Request, res: Response) => {
+  app.post("/api/mcp/generate", recoverable(app, "mcp", async (req: Request, res: Response) => {
     const {
       provider, kind, prompt, model, ratio, startFrameUrl, startFrameFilename,
       endFrameFilename, referenceFilenames, references, referenceVideoFilename,
@@ -357,6 +359,16 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
       parameters = parseMcpPresetRecord(req.body?.parameters);
     } catch {
       return res.status(400).json({ error: { code: "INVALID_MCP_PARAMETERS", message: "parameters must be a bounded scalar record" } });
+    }
+
+    // A matching terminal request was already validated on admission. Its
+    // temporary files may have been released; never re-open them for a replay.
+    const suppliedId = req.body?.requestId;
+    if (typeof suppliedId === "string" && suppliedId) {
+      const prior = existingDelivery(suppliedId, `mcp-${kind}`, { body: req.body, provider: adapter.provider });
+      if (prior?.ok && prior.state === "terminal") {
+        return res.status(200).json({ requestId: suppliedId, idempotentReplay: true, state: prior.state, code: prior.errorCode });
+      }
     }
 
     const manager = ctx.mcpConnectionManager;
@@ -483,20 +495,30 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
     } catch (error) {
       return res.status(400).json({ error: { code: errorCode(error), message: "request violates the model capability contract" } });
     }
-    const started = startJob({ requestId, kind: `mcp-${kind}`, prompt, meta: { provider: adapter.provider, model: model ?? null, ...(characterElementId ? { characterElementId } : {}) } });
+    const started = startJob({ delivery: { body: req.body, provider: adapter.provider }, requestId, kind: `mcp-${kind}`, prompt, meta: { provider: adapter.provider, model: model ?? null, ...(characterElementId ? { characterElementId } : {}) } });
     if (started && isStartJobFailure(started)) {
+      if (started.code === "SERVER_DRAINING") return res.status(503).json({ error: { code: started.code, message: "Server is draining" } });
       return res.status(started.code === "TOO_MANY_JOBS" ? 429 : 409).json({ error: { code: started.code, message: "cannot start job" } });
     }
+    if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
+      .json({ requestId, idempotentReplay: true, state: started.state, code: started.errorCode });
+    if (!started?.ok || !started.owner) {
+      return res.status(500).json({ error: { code: "MCP_GENERATION_LEASE_MISSING", message: "generation lease was not assigned" } });
+    }
+    const owner = started.owner;
     res.status(202).json({ ok: true, requestId, provider: adapter.provider, kind });
+    startDelivery(requestId, owner);
+    beforeDispatch(requestId, owner);
 
     const abort = new AbortController();
     registerJobAbortController(requestId, abort);
-    void runMcpMediaJob({
+    // The HTTP response is already sent. Recovery awaits the same job through settlement.
+    return runMcpMediaJob({
       ctx, deps, adapter, requestId, kind, prompt, model, ratio, parameters, startFrameUrl,
       localStartFramePath, localEndFramePath, localReferences, localReferenceVideoPath,
-      parentFilename, endFrameParentFilename, characterElementId, signal: abort.signal,
+      parentFilename, endFrameParentFilename, characterElementId, owner, signal: abort.signal,
     });
-  });
+  }));
 
   app.post("/api/mcp/media-action", (req: Request, res: Response) => handleMediaAction(ctx, deps, req, res));
 }
@@ -519,9 +541,10 @@ async function runMcpMediaJob(input: {
   parentFilename?: string | null;
   endFrameParentFilename?: string | null;
   characterElementId?: string | null;
+  owner: string;
   signal: AbortSignal;
 }): Promise<void> {
-  const { ctx, deps, adapter, requestId, kind, prompt, signal } = input;
+  const { ctx, deps, adapter, requestId, kind, prompt, owner, signal } = input;
   const manager = ctx.mcpConnectionManager!;
   let taskId: string | null = null;
   try {
@@ -612,7 +635,7 @@ async function runMcpMediaJob(input: {
         : []),
     ];
     await commitMediaResult({
-      ctx, deps, requestId, kind,
+      ctx, deps, requestId, kind, owner,
       tempPath: download.tempPath,
       cleanup: download.cleanup,
       ext: extensionFor(kind, download.contentType, generatedUrl),
@@ -635,7 +658,7 @@ async function runMcpMediaJob(input: {
     void logMcpJobError(ctx.config.storage.generatedDir, {
       requestId, provider: adapter.provider, ...(taskId ? { taskId } : {}),
     }, error);
-    finishJob(requestId, { status: "error", errorCode: code });
+    if (!finishJob(requestId, { owner, status: "error", errorCode: code })) return;
     publishJobEvent(requestId, "error", { code, message: "MCP media generation failed", ...errorEnvelopeFields(error) });
   }
 }

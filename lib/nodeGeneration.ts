@@ -1,3 +1,4 @@
+import { startDelivery, beforeDispatch, ownsClaim } from "./generationQueue.js";
 import type { Request, Response } from "express";
 import { mkdir } from "fs/promises";
 import { newNodeId, saveNode, loadAssetB64, } from "./nodeStore.js";
@@ -50,7 +51,14 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
     let finishHttpStatus: number | undefined;
     let finishErrorCode: string | undefined;
     let finishCanceled = false;
+    let owner: string | undefined;
     let jobOwned = false;
+    let onSettled: (() => void) | undefined;
+    const lostClaim = () => owner !== undefined && !ownsClaim(requestId, owner);
+    const fail = (status: number, code: string, message: string, details: Record<string, unknown> = {}) => {
+      if (owner) onSettled = () => writeNodeError(res, status, code, message, parentNodeId, details, requestId);
+      else writeNodeError(res, status, code, message, parentNodeId, details, jobOwned ? requestId : undefined);
+    };
     const cancelController = new AbortController();
     const referencePayload = summarizeReferencePayload(body.references);
     try {
@@ -190,6 +198,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
         });
       }
       const started = startJob({
+        delivery: asyncMode ? { body: req.body, provider: activeProvider } : undefined,
         requestId,
         kind: "node",
         ...(body.prompt !== undefined ? { prompt: body.prompt } : {}),
@@ -205,26 +214,26 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
       });
       if (started && isStartJobFailure(started)) {
         finishStatus = "error";
-        finishHttpStatus = started.code === "TOO_MANY_JOBS" ? 429 : 409;
+        finishHttpStatus = started.code === "SERVER_DRAINING" ? 503 : started.code === "TOO_MANY_JOBS" ? 429 : 409;
         finishErrorCode = started.code;
         if (started.code === "TOO_MANY_JOBS") {
           res.setHeader("Retry-After", String(INFLIGHT_RETRY_AFTER_SECONDS));
         }
-        return writeNodeError(
-          res,
+        return fail(
           finishHttpStatus,
           started.code,
           started.code === "TOO_MANY_JOBS"
             ? "Too many concurrent generation jobs"
-            : "Request ID already in use",
-          parentNodeId,
-          {},
-          requestId,
+            : started.code === "SERVER_DRAINING" ? "Server is draining" : "Request ID already in use",
         );
       }
+      if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
+        .json({ requestId, async: true, idempotentReplay: true, state: started.state, code: started.errorCode });
+      owner = started?.ok ? started.owner : undefined;
       jobOwned = true;
       registerJobAbortController(requestId, cancelController);
       if (asyncMode) res.status(202).json({ requestId });
+      startDelivery(requestId, owner);
       logEvent("node", "request", {
         requestId,
         operation,
@@ -262,6 +271,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
         publish(requestId, "phase", { requestId, phase: "streaming" });
       }
       let b64: string | undefined, usage: unknown, webSearchCalls = 0, revisedPrompt: string | null = null;
+      beforeDispatch(requestId, owner);
       const execution = await prepareImageExecution(ctx, {
         surface: "node", provider: activeProvider, requestId,
         signal: cancelController.signal, prompt: generationPrompt, rawPrompt: prompt,
@@ -272,7 +282,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
         nai: activeProvider === "nai" ? readNaiOptions(req.body) : {},
       }, emitProgress ? {
         onPartialImage: (partial) => {
-          if (isJobCanceled(requestId)) return;
+          if (isJobCanceled(requestId) || lostClaim()) return;
           const pd = { requestId, image: dataUrlFromB64(format, partial.b64 ?? ""), index: partial.index };
           if (streamResponse) writeSse(res, "partial", pd);
           publish(requestId, "partial", pd);
@@ -284,6 +294,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
       const maxAttempts = singleAttempt ? 1 : 2;
       let lastErr: UpstreamErr | null = null;
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (lostClaim()) return;
         try {
           logEvent("node", "attempt", {
             requestId,
@@ -357,15 +368,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
           outerHttpAlreadyCommitted: res.headersSent,
           sseErrorSent: streamResponse,
         });
-        return writeNodeError(
-          res,
-          finishHttpStatus ?? 500,
-          finishErrorCode ?? "NODE_GEN_FAILED",
-          finalErr.message,
-          parentNodeId,
-          nodeErrorDetails(finalErr, lastErr),
-          requestId,
-        );
+        return fail(finishHttpStatus, finishErrorCode, finalErr.message, nodeErrorDetails(finalErr, lastErr));
       }
       const nodeId = newNodeId();
       throwIfJobCanceled(requestId);
@@ -403,6 +406,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
       };
       await mkdir(ctx.config.storage.generatedDir, { recursive: true });
       throwIfJobCanceled(requestId);
+      if (lostClaim()) return;
       const { filename } = await saveNode(ctx.rootDir, {
         nodeId,
         b64,
@@ -444,15 +448,16 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
         revisedPrompt,
         promptMode: normalizedPromptMode,
       };
-      publishJobEvent(requestId, "done", payload);
-      if (res.writableEnded) {
-        // async mode — response already sent
-      } else if (streamResponse) {
-        writeSse(res, "done", payload);
-        res.end();
-      } else {
-        res.json(payload);
-      }
+      const sendResult = () => {
+        publishJobEvent(requestId, "done", payload);
+        if (res.writableEnded) return;
+        if (streamResponse) {
+          writeSse(res, "done", payload);
+          res.end();
+        } else res.json(payload);
+      };
+      if (owner) onSettled = sendResult;
+      else sendResult();
     } catch (e) {
       const err = errInfo(e);
       const ext = (err.raw && typeof err.raw === "object" ? err.raw as Record<string, unknown> : {});
@@ -462,29 +467,21 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
         finishCanceled = true;
         finishHttpStatus = canceled.status;
         finishErrorCode = canceled.code;
-        return writeNodeError(
-          res,
-          canceled.status,
-          canceled.code,
-          canceled.message,
-          parentNodeId,
-          {},
-          requestId,
-        );
+        return fail(canceled.status, canceled.code, canceled.message);
       }
       finishStatus = "error";
       finishHttpStatus = err.status || 500;
       finishErrorCode = code;
       logError("node", "error", err.raw, { requestId, code, parentNodeId, sessionId, clientNodeId });
-      writeNodeError(res, err.status || 500, code, err.message, parentNodeId, {
+      fail(finishHttpStatus, code, err.message, {
         // Recover identity from the thrown object itself. Copying only
         // pre-attached rawCode/errorClass left MiniMax 402 empty when the
         // adapter throw skipped normalizeGenerationFailure.
         ...errorEnvelopeFields(err.raw),
         ...upstreamLabelFields(ext),
-      }, requestId);
+      });
     } finally {
-      if (jobOwned) finishJob(requestId, {
+      if (jobOwned) finishJob(requestId, { owner, onSettled,
         canceled: finishCanceled,
         status: finishStatus,
         httpStatus: finishHttpStatus,

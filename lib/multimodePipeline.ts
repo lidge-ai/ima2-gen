@@ -1,3 +1,4 @@
+import { startDelivery, beforeDispatch, ownsClaim } from "./generationQueue.js";
 import { mkdir, readFile } from "fs/promises";
 import { safeWriteSidecar } from "./atomicWrite.js";
 import { join } from "path";
@@ -83,8 +84,7 @@ function respondMultimodeValidationError(
   status: number,
   payload: Record<string, unknown>,
 ) {
-  // #151 stage 2: terminal failure carries the canonical envelope.
-  publishJobEvent(requestId, "error", payload);
+  if (!asyncMode && payload.code !== "REQUEST_ID_IN_USE") publishJobEvent(requestId, "error", payload);
   if (asyncMode && !res.headersSent) {
     return res.status(status).json(payload);
   }
@@ -106,7 +106,15 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
     let finishErrorCode;
     let finishMeta = {};
     let finishCanceled = false;
+    let owner: string | undefined;
     let jobOwned = false;
+    let onSettled: (() => void) | undefined;
+    const lostClaim = () => owner !== undefined && !ownsClaim(requestId, owner);
+    const terminal = (event: "done" | "error", data: Record<string, unknown>) => {
+      if (owner) onSettled = () => dualEmitMultimode(res, requestId, event, data);
+      else if (asyncMode) res.status(finishHttpStatus).json(data);
+      else dualEmitMultimode(res, requestId, event, data);
+    };
     const cancelController = new AbortController();
     const images: MultimodeRouteItem[] = [];
     const persistedIndexes = new Set<number>();
@@ -247,6 +255,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
       const incomingProviderUrl = typeof req.body?.providerUrl === "string" && req.body.providerUrl.startsWith("http") ? req.body.providerUrl : null;
       const referencePayload = summarizeReferencePayload(mergedReferences);
       const started = startJob({
+        delivery: asyncMode ? { body: req.body, provider: activeProvider } : undefined,
         requestId,
         kind: "multimode",
         prompt,
@@ -266,7 +275,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
       });
       if (started && isStartJobFailure(started)) {
         finishStatus = "error";
-        finishHttpStatus = started.code === "TOO_MANY_JOBS" ? 429 : 409;
+        finishHttpStatus = started.code === "SERVER_DRAINING" ? 503 : started.code === "TOO_MANY_JOBS" ? 429 : 409;
         finishErrorCode = started.code;
         if (started.code === "TOO_MANY_JOBS") {
           res.setHeader("Retry-After", String(INFLIGHT_RETRY_AFTER_SECONDS));
@@ -274,15 +283,19 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         return respondMultimodeValidationError(res, requestId, asyncMode, finishHttpStatus, {
           error: started.code === "TOO_MANY_JOBS"
             ? "Too many concurrent generation jobs"
-            : "Request ID already in use",
+            : started.code === "SERVER_DRAINING" ? "Server is draining" : "Request ID already in use",
           code: started.code,
           status: finishHttpStatus,
           requestId,
         });
       }
+      if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
+        .json({ requestId, async: true, idempotentReplay: true, state: started.state, code: started.errorCode });
+      owner = started?.ok ? started.owner : undefined;
       jobOwned = true;
       registerJobAbortController(requestId, cancelController);
       if (asyncMode) res.status(202).json({ requestId });
+      startDelivery(requestId, owner);
       logEvent("multimode", "request", { requestId, quality, model: imageModel, size: effectiveSize, moderation, maxImages, refs: refCheck.refs.length, referenceBytes: referencePayload.referenceBytes, promptChars: typeof prompt === "string" ? prompt.length : 0, webSearchEnabled, });
       const startTime = Date.now();
       const mimeMap: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
@@ -306,7 +319,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
       routeComposerInsertedPrompts = composerInsertedPrompts;
       await mkdir(ctx.config.storage.generatedDir, { recursive: true });
       const persistAndSendImage = async ( image: MultimodeImage, index: number, totalReturned: number, status: ReturnType<typeof sequenceStatus>, ) => {
-        if (persistedIndexes.has(index)) return;
+        if (persistedIndexes.has(index) || lostClaim()) return;
         throwIfJobCanceled(requestId);
         // nai is here but NOT in mmFormat above: forcing jpeg would flatten
         // V5's straight_alpha transparency.
@@ -360,9 +373,11 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         const embedded = await embedImageMetadataBestEffort(rawBuffer, resultFormat, meta, {
           version: ctx.packageVersion,
         });
+        if (lostClaim()) return;
         const filename = await writeFileUnique(ctx.config.storage.generatedDir, baseName, embedded.buffer);
         const mmFilePath = join(ctx.config.storage.generatedDir, filename);
         await safeWriteSidecar(mmFilePath + ".json", meta);
+        if (lostClaim()) return;
         generateImageThumbnailFromBuffer(embedded.buffer, mmFilePath).catch(() => {});
         invalidateHistoryIndex();
         const item = {
@@ -381,7 +396,9 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         images.push(item);
         dualEmitMultimode(res, requestId, "image", item);
       };
+      if (lostClaim()) return;
       dualEmitMultimode(res, requestId, "phase", { phase: "streaming", requestId, sequenceId, maxImages });
+      beforeDispatch(requestId, owner);
       const { value: generated } = await (await prepareImageExecution(ctx, {
         surface: "multimode", provider: activeProvider, requestId,
         signal: cancelController.signal, prompt: generationPrompt, rawPrompt: prompt,
@@ -391,7 +408,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         nai: activeProvider === "nai" ? readNaiOptions(req.body) : {},
       }, {
         onPartialImage: (partial) => {
-            if (isJobCanceled(requestId)) return;
+            if (isJobCanceled(requestId) || lostClaim()) return;
             const pd = { image: `data:${mime};base64,${partial.b64}`, requestId, sequenceId, index: partial.index };
             if (!res.writableEnded && !res.destroyed) writeSse(res, "partial", pd);
             publish(requestId, "partial", pd);
@@ -401,6 +418,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
           await persistAndSendImage(image, index, totalReturned, sequenceStatus(totalReturned, maxImages));
         },
       })).execute();
+      if (lostClaim()) return;
       throwIfJobCanceled(requestId);
       latestUsage = generated.usage || null;
       latestWebSearchCalls = generated.webSearchCalls || 0;
@@ -423,7 +441,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         finishHttpStatus = 422;
         finishErrorCode = representative.code || "EMPTY_RESPONSE";
         finishMeta = { sequenceId, filenames: [], imageCount: 0, maxImages, status, composerPrompt: routeComposerPrompt, composerInsertedPrompts: routeComposerInsertedPrompts };
-        dualEmitMultimode(res, requestId, "error", { error: "No image data returned from the multimode stream", code: finishErrorCode, status: finishHttpStatus, requestId, sequenceId, requested: maxImages, returned, ...errorEnvelopeFields(generated.error) });
+        terminal("error", { error: "No image data returned from the multimode stream", code: finishErrorCode, status: finishHttpStatus, requestId, sequenceId, requested: maxImages, returned, ...errorEnvelopeFields(generated.error) });
         logEvent("multimode", "empty_response", { requestId, sequenceId, maxImages, elapsedMs: Date.now() - startTime });
         return;
       }
@@ -437,7 +455,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         composerInsertedPrompts: routeComposerInsertedPrompts,
       };
       finishHttpStatus = 200;
-      dualEmitMultimode(res, requestId, "done", {
+      terminal("done", {
         ok: true,
         requestId,
         sequenceId,
@@ -469,7 +487,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         finishCanceled = true;
         finishHttpStatus = canceled.status;
         finishErrorCode = canceled.code;
-        dualEmitMultimode(res, requestId, "error", { error: canceled.message, code: canceled.code, status: canceled.status, requestId, });
+        terminal("error", { error: canceled.message, code: canceled.code, status: canceled.status, requestId, });
         return;
       }
       if ((fallbackCode === "RESPONSES_IMAGE_TIMEOUT" || err.status === 504) && images.length > 0) {
@@ -487,7 +505,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
           composerPrompt: routeComposerPrompt,
           composerInsertedPrompts: routeComposerInsertedPrompts,
         };
-        dualEmitMultimode(res, requestId, "done", {
+        terminal("done", {
           ok: true,
           partial: true,
           requestId,
@@ -522,9 +540,9 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
       finishHttpStatus = err.status || 500;
       finishErrorCode = fallbackCode || "MULTIMODE_GENERATE_FAILED";
       logError("multimode", "error", err.raw, { requestId, code: finishErrorCode });
-      dualEmitMultimode(res, requestId, "error", { error: err.message, code: finishErrorCode, status: finishHttpStatus, requestId, ...upstreamLabelFields(ext), ...errorEnvelopeFields(err.raw) });
+      terminal("error", { error: err.message, code: finishErrorCode, status: finishHttpStatus, requestId, ...upstreamLabelFields(ext), ...errorEnvelopeFields(err.raw) });
     } finally {
-      if (jobOwned) finishJob(requestId, {
+      if (jobOwned) finishJob(requestId, { owner, onSettled,
         canceled: finishCanceled,
         status: finishStatus,
         httpStatus: finishHttpStatus,
