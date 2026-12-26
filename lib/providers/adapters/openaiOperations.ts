@@ -71,7 +71,7 @@ export async function generateViaResponses(provider: string | undefined, prompt:
   if (quality === "xhigh" || quality === "max") {
     quality = normalizeOAuthParams({ provider, quality, imageToolModel: toolModel.imageToolModel }).quality;
   }
-  // GIF output exists only on the Image API, whatever the configured transport.
+  // Keep GIF and SVG on the non-streaming Image API regardless of the preferred transport.
   const outputOnImagesApi = Boolean(options.imageOutput) && provider === "api" && Boolean(toolModel.imageToolModel);
   if (outputOnImagesApi || shouldUseImagesApi(ctx, provider, toolModel.imageToolModel)) {
     return singleImageResult(await runImagesApi({ ctx, requestId, signal: options.signal, model: toolModel.imageToolModel as string, prompt: prompt ?? "",

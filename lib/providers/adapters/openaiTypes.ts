@@ -28,6 +28,6 @@ export interface GenerateOptions {
    * value; the prompt carries the cutout intent instead.
    */
   background?: string | undefined;
-  /** Alpha-capable output format ("png" | "webp") when transparency is requested. */
+  /** Transparency-capable output format when transparency is requested. */
   outputFormat?: string | undefined;
 }

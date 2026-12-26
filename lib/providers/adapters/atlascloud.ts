@@ -7,7 +7,6 @@ import type {
   ExecutionProgress, ExecutionSurface, ImageExecutionRequest, PreparedImageExecution,
 } from "../execution/types.js";
 import { detectImageMimeFromB64 } from "../../refs.js";
-import type { ImageBackgroundParams } from "../../imageBackgroundParam.js";
 import { requireRuntimeContext, type RuntimeContext } from "../../runtimeContext.js";
 import { getProvider } from "../registry.js";
 import type { CoreProviderModel } from "../types.js";
@@ -93,8 +92,8 @@ function prepareClassic(
       model: imageModel, size: effectiveSize, quality, signal: request.signal,
       requestId, references: request.references,
       ...(backgroundParams ? { background: backgroundParams.background } : {}),
-      // The caller's resolveImageBackgroundParams validates this alpha-only format.
-      ...(backgroundParams?.outputFormat ? { outputFormat: backgroundParams.outputFormat as ImageBackgroundParams["outputFormat"] } : {}),
+      ...(backgroundParams?.outputFormat === "png" || backgroundParams?.outputFormat === "webp"
+        ? { outputFormat: backgroundParams.outputFormat } : {}),
     });
     return { kind: "single", value };
   } };

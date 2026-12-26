@@ -178,6 +178,53 @@ if (executionTestProcess(import.meta.url)) describe("API image tool model contra
     });
   });
 
+  for (const [transport, rejection, expected] of [
+    ["auto", "user", "INVALID_REQUEST"],
+    ["responses", "user", "INVALID_REQUEST"],
+    ["responses", "stream", "INVALID_REQUEST"],
+    ["responses", "json", "INVALID_REQUEST"],
+    ["responses", "event", "INVALID_REQUEST"],
+    ["auto", "moderation", "SAFETY_REFUSAL"],
+    ["responses", "gate", "IMAGE_FEATURE_NOT_ENABLED"],
+  ] as const) {
+    it(`handles a 2.6 ${rejection} rejection on ${transport} without replay or provider prose`, async () => {
+      const error = {
+        message: rejection === "gate" ? "Complexity is not enabled for this project. Private text" : "Private text",
+        type: rejection === "gate" ? "invalid_request_error" : "image_generation_user_error",
+        code: rejection === "moderation" ? "moderation_blocked" : null,
+        param: transport === "responses" ? "tools[0].complexity" : "complexity",
+      };
+      const upstream = () => {
+        if (rejection === "stream") return responsesSse([{ type: "response.failed", response: { error } }]);
+        if (rejection === "event") return responsesSse([{ type: "error", code: error.type, param: error.param }]);
+        return Response.json({ error }, { status: rejection === "json" ? 200 : 400 });
+      };
+      await harness.run("classic", { upstream }, async (f) => {
+        const cfg = f.ctx.config.apiProvider as { imageTransport: string };
+        const previous = cfg.imageTransport;
+        cfg.imageTransport = transport;
+        try {
+          const response = await f.post({ ...BASE, provider: "api", imageToolModel: "gpt-image-2.6-flare",
+            quality: "low", complexity: "low" });
+          const result = await response.json();
+          await f.waitSettled();
+          assert.equal(f.calls.length, 1);
+          assert.equal(f.calls[0]!.url, transport === "auto" ? IMAGES_API + "generations" : "https://api.openai.com/v1/responses");
+          const body = JSON.parse(f.calls[0]!.body);
+          const image = transport === "auto" ? body : body.tools[0];
+          assert.equal(image.complexity, "low");
+          assert.equal(image.model, "gpt-image-2.6-flare");
+          assert.equal(response.status, rejection === "moderation" ? 422 : 400);
+          assert.equal(result.code ?? result.error?.code, expected);
+          if (expected === "INVALID_REQUEST") assert.match(JSON.stringify(result), /complexity/);
+          assert.doesNotMatch(JSON.stringify(result), /Private text/);
+        } finally {
+          cfg.imageTransport = previous;
+        }
+      });
+    });
+  }
+
   it("API requests carry a stable hashed safety_identifier; OAuth requests do not", async () => {
     await harness.run("classic", { upstream: (call) => (new URL(call.url).host === "api.openai.com" ? success() : oauthSuccess(call)) }, async (f) => {
       for (const provider of ["api", "api", "oauth"] as const) {
@@ -286,6 +333,12 @@ if (executionTestProcess(import.meta.url)) describe("API image tool model contra
       qualities: ["low", "medium", "high", "xhigh", "max"],
       complexity: { models: ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare"], values: ["low", "medium", "high"] },
       transport: "auto",
+    });
+    assert.deepEqual(result.valid.imageOutput, {
+      provider: "api", models: ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare"], transport: "images",
+      svg: { transparent: true, maxImages: 1, references: false },
+      gif: { transparent: false, frameCount: { min: 2, max: 16, default: 9 },
+        frameDurationMs: { min: 20, max: 2000, default: 200 } },
     });
     assert.deepEqual(result.valid.quality, ["low", "medium", "high"]);
   });

@@ -364,13 +364,19 @@ Requests with input images (edit source, references) use `/v1/images/edits` with
 
 `IMA2_API_IMAGE_TRANSPORT` (`apiProvider.imageTransport`) chooses the path: `auto`
 (default; 2.6 → Image API, 2.5 → Responses), `images` (every explicit API image model →
-Image API) or `responses` (always the Responses tool). `GET /api/capabilities` reports it
-as `valid.imageToolModels.transport`.
+Image API) or `responses` (use the [Responses image tool](https://developers.openai.com/api/reference/resources/responses/methods/create.md)
+for ordinary requests, including 2.6 with `complexity`). GIF, SVG and markup always
+use the Image API. `GET /api/capabilities` reports the preference in
+`valid.imageToolModels.transport`. The separate `valid.imageOutput` object lists
+ima2's special output models, transport, SVG restrictions and GIF frame limits.
+These describe local support. OpenAI controls project access.
 
 When OpenAI rejects a field that it gates per organization or project (GIF output, SVG
 output or SVG model selection, markup, complexity, or the model itself), the route returns
 `IMAGE_FEATURE_NOT_ENABLED` with the upstream status and a message naming the feature.
-Such a failure is not retried.
+Such a failure is not retried. For `image_generation_user_error`, correct the input
+before retrying. A moderation block retains the safety classification. The classic
+route does not automatically replay these user errors or switch endpoints.
 
 ### Markup-guided edits
 
@@ -411,12 +417,15 @@ frameDurationMs? }`, and the result image is a `data:image/gif` URL.
 `POST /api/generate` with `format: "svg"` (API lane, 2.6 `imageToolModel`, `n: 1`, no
 references) requests `output_format: "svg"` from `/v1/images/generations`. OpenAI renders a
 raster reference (`quality` and `complexity` apply) and an authoring model writes the SVG.
-The required `svg.model` defaults to `gpt-5.6-luna`; set `IMA2_SVG_MODEL` or
+The author model `svg.model` defaults to `gpt-5.6-luna`; set `IMA2_SVG_MODEL` or
 `apiProvider.defaultSvgModel` in config to override it, or pass `svgModel` per request.
 The default was live-verified with a funded key (PR #425); `gpt-6-luna` was not verified.
 Optional `svgReasoningEffort` (`none|minimal|low|medium|high|xhigh|max`) applies to the
 effective author model, including the default, and becomes `svg.reasoning.effort`.
 Supported efforts depend on the selected author model.
+If [SVG author selection](https://developers.openai.com/api/reference/resources/images/methods/generate)
+is disabled for your project, set `svgModel: "auto"` or `IMA2_SVG_MODEL=auto`
+and omit `svgReasoningEffort`. This leaves the entire upstream `svg` object unset.
 
 The returned XML is sanitized before anything is stored or returned (`lib/svgSanitize.ts`):
 DOCTYPE subsets and processing instructions are dropped; `script`, `foreignObject`,
@@ -436,8 +445,11 @@ The file is saved as `.svg` with a rasterized `.svg.thumb.jpg`; the sidecar keep
 | `SVG_OPTIONS_WITHOUT_SVG` | SVG options with another format |
 | `IMAGE_FEATURE_NOT_ENABLED` | the project lacks SVG output or SVG model selection |
 
-A transparent background preset combined with `format: "svg"` is rejected today by the
-existing `TRANSPARENT_FORMAT_CONFLICT` check.
+With `backgroundPreset: "transparent"`, ima2 requests [transparent SVG output](https://developers.openai.com/api/docs/guides/image-prompting?model=gpt-image-2.6)
+using `background: "transparent"` and `output_format: "svg"`. It renders the sanitized
+document to check for transparency. A fully opaque result fails with
+`TRANSPARENT_RESULT_OPAQUE` before saving. The saved image remains editable SVG.
+JPEG and GIF still return `TRANSPARENT_FORMAT_CONFLICT` for this preset.
 
 API-key requests carry `safety_identifier`: a SHA-256 hash of a random per-install id
 stored in `<configDir>/install-id`. Disable it with `IMA2_API_SAFETY_IDENTIFIER=0` or

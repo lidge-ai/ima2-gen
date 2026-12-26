@@ -15,6 +15,7 @@ const INVALID_REQUEST_CODES = new Set([
   "missing_required_parameter",
   "unsupported_parameter",
   "unsupported_value",
+  "image_generation_user_error",
 ]);
 
 /**

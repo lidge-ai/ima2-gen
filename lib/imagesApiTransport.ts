@@ -2,6 +2,7 @@
 // for the API-key lane. Images 2.6 documents complexity, markup, GIF and SVG output on
 // this API; the Responses image_generation tool path stays in responsesTransport.ts.
 // Timeout, cancellation and upstream error classification are shared with that path.
+import { gatedFeature } from "./imageFeatureGate.js";
 import { logEvent } from "./logger.js";
 import { errInfo } from "./errInfo.js";
 import { setJobPhase } from "./inflight.js";
@@ -12,6 +13,7 @@ import {
   safeUpstreamClientMessage, transportAbortError, transportLifetime, type UpstreamError,
 } from "./responsesTransport.js";
 
+export { gatedFeature };
 export const IMAGES_API_BASE_URL = "https://api.openai.com/v1/images";
 
 export interface PostApiImagesArgs {
@@ -32,34 +34,6 @@ export interface ApiImagesResult {
   background: string | null;
   size: string | null;
   quality: string | null;
-}
-
-/**
- * Request fields that OpenAI gates per organization or project (GIF preview, SVG
- * model selection, markup) or per model. A rejection that names one of them means
- * "not enabled for you", which the caller should show as such instead of a generic
- * parameter error.
- */
-const GATED_PARAMS: Record<string, string> = {
-  output_format: "this output format",
-  frame_count: "GIF output",
-  frame_duration_ms: "GIF output",
-  svg: "SVG output",
-  "svg.model": "SVG model selection",
-  markup: "markup-guided edits",
-  complexity: "the complexity setting",
-  model: "this image model",
-};
-const GATE_WORDING = /not enabled|not available|\baccess\b|preview|not supported for this (?:organization|project)/i;
-
-export function gatedFeature(status: number, upstream: UpstreamError | null): string | null {
-  if (!upstream?.param || !(upstream.param in GATED_PARAMS)) return null;
-  if (status !== 403 && !(status === 400 && GATE_WORDING.test(upstream.message))) return null;
-  if (upstream.param === "output_format") {
-    if (/\bgif\b/i.test(upstream.message)) return "GIF output";
-    if (/\bsvg\b/i.test(upstream.message)) return "SVG output";
-  }
-  return GATED_PARAMS[upstream.param] ?? null;
 }
 
 // Parameter labels are filtered at parse time; never forward free-form upstream prose.

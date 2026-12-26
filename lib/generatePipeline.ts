@@ -507,11 +507,11 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
             : providerReportsMime
               ? (valueWithMime.mime || detectMime() || mime)
               : mime;
-          const resultFormat = backgroundParams
-            ? imageFormatFromMime(resultMime)
-            : providerReportsMime
-              ? imageFormatFromMime(resultMime)
-              : effectiveFormat;
+          // SVG has already been sanitized and rendered for the alpha check.
+          // Keep its XML out of the raster-only MIME conversion.
+          const resultFormat = backgroundParams?.outputFormat === "svg"
+            ? "svg"
+            : backgroundParams || providerReportsMime ? imageFormatFromMime(resultMime) : effectiveFormat;
           const retryValue = r.value as typeof r.value & {
             retryKind?: string | undefined;
             initialEventCount?: number | undefined;

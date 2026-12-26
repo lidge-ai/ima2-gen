@@ -1,4 +1,5 @@
 import test from "node:test";
+import { responsesImageGate } from "../lib/imageFeatureGate.ts";
 import assert from "node:assert/strict";
 import { classifyUpstreamError, classifyUpstreamErrorCode } from "../lib/errorClassify.ts";
 
@@ -19,6 +20,7 @@ test("upstream validation errors map to invalid request", () => {
     classifyUpstreamError("Requested resolution is below the current minimum pixel budget."),
     "INVALID_REQUEST",
   );
+  assert.equal(classifyUpstreamErrorCode("image_generation_user_error"), "INVALID_REQUEST");
 });
 
 test("ChatGPT sign-in expired before api-key checks", () => {
@@ -69,4 +71,15 @@ test("classifyUpstreamErrorCode does not over-match moderation", () => {
 
 test("chatgpt expiry wins over generic token", () => {
   assert.equal(classifyUpstreamError("your session token has expired"), "AUTH_CHATGPT_EXPIRED");
+});
+
+test("only named image tool fields signal a Responses access gate", () => {
+  const payload = { tools: [{ type: "web_search" }, { type: "image_generation" }] };
+  const error = { message: "Requires project access", param: "tools.1.model", code: null };
+  assert.equal(responsesImageGate(400, error, payload), "this image model");
+  for (const param of ["model", "tools[0].model", "tools.2.model", "tools[1].size"]) {
+    assert.equal(responsesImageGate(403, { ...error, param }, payload), null);
+  }
+  assert.equal(responsesImageGate(403, { ...error, code: "moderation_blocked" }, payload), null);
+  assert.equal(responsesImageGate(400, { ...error, message: "Invalid value" }, payload), null);
 });
