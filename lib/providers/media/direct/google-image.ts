@@ -4,7 +4,7 @@
  * requests synchronously; submit parks the result and returns pollAfterMs 0 so the
  * runner polls at once (L0 notice 2).
  *
- * Sources, checked 2026-11-26: https://aistudio.google.com/docs/image-generation,
+ * Sources, checked 2026-12-26: https://aistudio.google.com/docs/image-generation,
  * https://aistudio.google.com/docs/pricing, https://aistudio.google.com/docs/deprecations,
  * model pages under https://aistudio.google.com/docs/models/. Notes: lanes/L3-notes/google-image.md.
  */
@@ -27,10 +27,15 @@ const RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9",
 const INPUT_MIME = ["image/png", "image/jpeg", "image/webp"];
 
 function price(usd: number, variant: string, anchor: string): MediaModelSpec["pricing"][number] {
-  return { unit: "image", usd, variant, source: PRICING + "#" + anchor, checkedAt: CHECKED };
+  return { unit: "image", usd, variant, source: PRICING + "#" + anchor, checkedAt: anchor === "gemini-nano-banana-3" ? "2026-12-26" : CHECKED };
 }
 
 const MODELS: readonly MediaModelSpec[] = [
+  { id: "google/nano-banana-3", upstreamId: "gemini-nano-banana-3", vendor: "google", label: "Nano Banana 3", kind: "image",
+    tasks: ["text-to-image", "image-to-image"],
+    params: { resolutions: ["1K", "2K", "4K", "8K"], aspectRatios: WIDE_RATIOS, maxReferenceImages: 14 },
+    pricing: [price(0.0336, "1K", "gemini-nano-banana-3"), price(0.0504, "2K", "gemini-nano-banana-3"), price(0.113, "4K", "gemini-nano-banana-3"), price(0.3402, "8K", "gemini-nano-banana-3")],
+    docsUrl: "https://aistudio.google.com/docs/models/gemini-nano-banana-3" },
   { id: "google/nano-banana-2.1", upstreamId: "gemini-nano-banana-2.1", vendor: "google", label: "Nano Banana 2.1", kind: "image",
     tasks: ["text-to-image", "image-to-image"],
     params: { resolutions: ["1K", "2K", "4K"], aspectRatios: WIDE_RATIOS, maxReferenceImages: 14 },
@@ -151,8 +156,9 @@ export const adapter: MediaProviderAdapter = {
 
 const edit = (images: number, accepts: ImageForm["accepts"], more: Partial<ImageForm> = {}): ImageForm =>
   ({ task: "image-to-image", images, accepts: ["prompt", ...accepts], requires: ["prompt"], ...more });
-// One image to edit; the 2.1 and Pro models also take up to 13 more to draw from.
+// One image to edit; the 3, 2.1 and Pro models also take up to 13 more to draw from.
 const DECLARED = withImageForms(MODELS, {
+  "google/nano-banana-3": edit(1, ["resolution", "aspectRatio"], { references: 13 }),
   "google/nano-banana-2.1": edit(1, ["resolution", "aspectRatio"], { references: 13 }),
   "google/nano-banana-pro": edit(1, ["resolution", "aspectRatio"], { references: 13 }),
   "google/nano-banana": edit(1, ["aspectRatio"]),

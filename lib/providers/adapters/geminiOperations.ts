@@ -21,6 +21,7 @@ interface GeminiApiRefDetail {
 
 const MODEL_ID_MAP: Record<string, string> = {
   "nano-banana-2": "gemini-3.1-flash-image",
+  "nano-banana-3": "gemini-nano-banana-3",
   "nano-banana-pro": "gemini-3-pro-image",
 };
 
@@ -150,6 +151,8 @@ export async function generateViaGeminiApi(
   // size "auto" → omit image config entirely so the model decides ratio/size
   const isAutoSize = !options.size || options.size === "auto";
   const imageParams = isAutoSize ? null : parseGeminiImageParams(options.size);
+  if (apiModelId === "gemini-nano-banana-3" && imageParams?.imageSize === "512")
+    throw geminiApiError("Nano Banana 3 requires at least 1K", 400, "GEMINI_API_BAD_REQUEST");
   // Vertex AI rejects responseFormat; it expects imageConfig directly under
   // generationConfig (camelCase). Public API uses response_format.image (snake_case).
   const generationConfig: Record<string, unknown> = useVertex

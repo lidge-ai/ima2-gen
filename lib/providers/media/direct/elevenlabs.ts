@@ -6,12 +6,13 @@ const docs = "https://elevenlabs.io/docs/overview/models";
 const priceUrl = "https://elevenlabs.io/pricing/api";
 const rows = [
   ["eleven-v4", "eleven_v4", 0.08], ["eleven-v4-turbo", "eleven_v4_turbo", 0.04],
-  ["eleven-v3", "eleven_v3", 0.08], ["eleven-multilingual-v2", "eleven_multilingual_v2", 0.08],
-  ["eleven-turbo-v2.5", "eleven_turbo_v2_5", 0.04],
+  ["eleven-v3", "eleven_v3", 0.08],
+  ["eleven-multilingual-v2", "eleven_multilingual_v2", 0.08],
+  ["eleven-flash-v2.5", "eleven_flash_v2_5", 0.04], ["eleven-turbo-v2.5", "eleven_turbo_v2_5", 0.04],
 ] as const;
 const models: MediaModelSpec[] = rows.map(([slug, upstreamId, price]) => ({
-  id: `elevenlabs/${slug}`, upstreamId, vendor: "elevenlabs", label: slug, kind: "audio", tasks: ["text-to-audio"], params: { options: [{ name: "voice_id", type: "voice", required: true }] },
-  pricing: [{ unit: "character", usd: price / 1000, variant: `$${price} per 1K characters`, source: priceUrl, checkedAt: "2026-11-26" }], docsUrl: docs,
+  id: `elevenlabs/${slug}`, upstreamId, vendor: "elevenlabs", label: slug === "eleven-turbo-v2.5" ? "Eleven Turbo v2.5 (deprecated)" : slug, kind: "audio", tasks: ["text-to-audio"], params: { options: [{ name: "voice_id", type: "voice", required: true }] },
+  pricing: [{ unit: "character", usd: price / 1000, variant: `$${price} per 1K characters`, source: priceUrl, checkedAt: "2026-12-26" }], docsUrl: docs,
 }));
 models.push({ id: "elevenlabs/elevenlabs-music-2.5", upstreamId: "music_v2_5", vendor: "elevenlabs", label: "Eleven Music 2.5", kind: "audio", tasks: ["text-to-audio"], params: { durationRange: { minSec: 3, maxSec: 600 }, options: [{ name: "force_instrumental", type: "boolean" }] }, pricing: [{ unit: "minute", usd: 0.15, source: priceUrl, checkedAt: "2026-11-26" }], docsUrl: "https://elevenlabs.io/docs/api-reference/music/compose" });
 models.push({ id: "elevenlabs/eleven-text-to-sound-v3", upstreamId: "eleven_text_to_sound_v3", vendor: "elevenlabs", label: "Eleven Sound Effects v3", kind: "audio", tasks: ["text-to-audio"], params: { durationRange: { minSec: 0.5, maxSec: 30 }, options: [{ name: "loop", type: "boolean" }] }, pricing: [{ unit: "minute", usd: 0.12, source: priceUrl, checkedAt: "2026-11-26" }], docsUrl: "https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert" });
@@ -46,7 +47,10 @@ async function submit(ctx: MediaAdapterContext, request: MediaSubmitRequest) {
     path = "/v1/sound-generation";
   } else {
     if (request.durationSec !== undefined || typeof options.voice_id !== "string" || !options.voice_id.trim()) throw invalidRequest("TTS requires voice_id and does not accept duration");
-    const limit = model.upstreamId === "eleven_v3" ? 5000 : model.upstreamId === "eleven_turbo_v2_5" ? 40000 : model.upstreamId === "eleven_v4_turbo" ? undefined : 10000;
+    const limit = model.upstreamId === "eleven_v3" ? 5000
+      : model.upstreamId === "eleven_v4" ? 100000
+      : model.upstreamId === "eleven_turbo_v2_5" || model.upstreamId === "eleven_flash_v2_5" ? 40000
+        : model.upstreamId === "eleven_v4_turbo" ? undefined : 10000;
     if (limit !== undefined && request.prompt!.length > limit) throw invalidRequest("Text exceeds model character limit");
     Object.assign(body, { text: request.prompt });
     path = `/v1/text-to-speech/${encodeURIComponent(options.voice_id)}`;

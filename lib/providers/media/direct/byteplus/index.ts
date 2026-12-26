@@ -97,6 +97,8 @@ export const adapter: MediaProviderAdapter = {
   async submit(ctx, request) {
     const model = findModel(P, MODELS, request.model);
     assertTask(P, model, request);
+    if (model.id.startsWith("bytedance/seedance-2.6") && ctx.extra?.region && ctx.extra.region !== "ap-southeast-1")
+      fail(P, "INVALID_REGION", "invalid-request", "Seedance 2.6 requires ap-southeast-1 on this route");
     const base = baseUrl(ctx);
     if (model.kind === "image") return submitImage(ctx, base, buildImageBody(model, request));
     const res = await call(ctx, {

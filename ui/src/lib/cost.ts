@@ -76,6 +76,11 @@ function geminiResTier(maxDim: number): string {
 
 export function estimateGeminiApiCost(size: string, model?: string | null): number {
   const match = size.match(/^(\d+)x(\d+)$/);
+  if (model === "nano-banana-3") {
+    // Standard image output only. Input and thinking tokens are billed separately.
+    const max = match ? Math.max(Number(match[1]), Number(match[2])) : 1024;
+    return max <= 1024 ? 0.0336 : max <= 2048 ? 0.0504 : 0.113;
+  }
   if (!match) return 0.003;
   const maxDim = Math.max(Number(match[1]), Number(match[2]));
   const tier = geminiResTier(maxDim);

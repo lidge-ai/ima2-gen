@@ -25,8 +25,8 @@ function fake(body: unknown, status = 200) {
   };
   return { ctx, calls };
 }
-test("V6 and C1 use documented text generation wire format", async () => {
-  for (const model of ["v6", "c1"]) {
+test("current PixVerse models use documented text generation wire format", async () => {
+  for (const model of ["v7", "v6-max", "v6", "c1"]) {
     const { ctx, calls } = fake({ ErrCode: 0, Resp: { video_id: 123 } });
     assert.equal(
       (await adapter.submit(ctx, { ...request, model: `pixverse/pixverse-${model}` })).providerJobId,
@@ -46,6 +46,14 @@ test("V6 and C1 use documented text generation wire format", async () => {
       generate_audio_switch: true,
     });
   }
+});
+
+test("V7 accepts its documented 2K and 60-second limits", async () => {
+  const { ctx, calls } = fake({ ErrCode: 0, Resp: { video_id: 124 } });
+  await adapter.submit(ctx, { ...request, model: "pixverse/pixverse-v7", durationSec: 60, resolution: "2k" });
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), {
+    model: "v7", prompt: "hello", duration: 60, quality: "2k", aspect_ratio: "16:9", generate_audio_switch: true,
+  });
 });
 test("image upload and image generation use image id", async () => {
   const { ctx, calls } = fake({ ErrCode: 0, Resp: { img_id: 42, video_id: 123 } });
@@ -278,4 +286,18 @@ test("fusion maps image and V6 video references to documented payloads", async (
 test("error prefix matches the adapter contract", () => {
   assert.equal(adapter.errorPrefix, "PIXVERSE");
   assert.ok(adapter.normalizeError(new Error("x")).code.startsWith(adapter.errorPrefix + "_"));
+});
+
+test("V7 and V6 Max enforce per-model generation limits before upload", async () => {
+  const { ctx, calls } = fake({ ErrCode: 0, Resp: { video_id: 45 } });
+  const model = "pixverse/pixverse-v7";
+  for (const patch of [{ durationSec: 2 }, { durationSec: 61 }, { resolution: "2K" }, { resolution: "360p" },
+    { model: "pixverse/pixverse-v6-max", durationSec: 16 }, { model: "pixverse/pixverse-v6-max", resolution: "2k" }]) {
+    await assert.rejects(adapter.submit(ctx, { ...request, model, ...patch }));
+  }
+  assert.equal(calls.length, 0);
+  await adapter.submit(ctx, { task: "image-to-video", model, durationSec: 3, resolution: "480p",
+    inputs: [{ role: "first-frame", url: "pixverse:image:1", mimeType: "image/png" }] });
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), { model: "v7", duration: 3, quality: "480p", img_id: 1 });
+  assert.equal(adapter.listModels().find((m) => m.id === model)?.pricing[3]?.usd, 60 / 225);
 });

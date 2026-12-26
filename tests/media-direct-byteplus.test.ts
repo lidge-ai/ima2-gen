@@ -15,6 +15,8 @@ test("catalog covers the Sume Seedance and Seedream ids with ModelArk wire ids a
     "bytedance/seedance-2-mini",
     "bytedance/seedance-2.5",
     "bytedance/seedance-2.5-flash",
+    "bytedance/seedance-2.6",
+    "bytedance/seedance-2.6-flash",
     "bytedance/seedream-4-5-edit",
     "bytedance/seedream-5-lite",
     "bytedance/seedream-5-pro",
@@ -23,6 +25,8 @@ test("catalog covers the Sume Seedance and Seedream ids with ModelArk wire ids a
     "bytedance/seedream-v4",
   ]);
   assert.equal(byId.get("bytedance/seedance-2.5")?.upstreamId, "dreamina-seedance-2-5-260628");
+  assert.equal(byId.get("bytedance/seedance-2.6")?.upstreamId, "dreamina-seedance-2-6-261215");
+  assert.equal(byId.get("bytedance/seedance-2.6-flash")?.upstreamId, "dreamina-seedance-2-6-flash-261215");
   assert.equal(byId.get("bytedance/seedance-2.5-flash")?.upstreamId, "dreamina-seedance-2-5-flash-261115");
   assert.equal(byId.get("bytedance/seedance-2-mini")?.upstreamId, "dreamina-seedance-2-0-mini-260615");
   assert.equal(byId.get("bytedance/seedream-5.5-layers")?.upstreamId, "dola-seedream-5-5-261028");
@@ -31,11 +35,19 @@ test("catalog covers the Sume Seedance and Seedream ids with ModelArk wire ids a
     assert.ok(m.pricing.length > 0, m.id + " has an official price");
     for (const p of m.pricing) {
       assert.equal(p.source, "https://docs.byteplus.com/en/docs/ModelArk/model-pricing");
-      assert.equal(p.checkedAt, "2026-11-26");
+      assert.equal(p.checkedAt, m.id.startsWith("bytedance/seedance-2.6") ? "2026-12-26" : "2026-11-26");
     }
   }
   const s25 = byId.get("bytedance/seedance-2.5")!;
   assert.deepEqual(s25.pricing.find((p) => p.variant?.startsWith("720p"))?.usd, 0.231);
+});
+
+test("Seedance 2.6 uses the documented task wire model and response job shape", async () => {
+  const calls: Call[] = [];
+  const ctx = ctxWith([{ body: { id: "task-26" } }], calls);
+  const job = await adapter.submit(ctx, req({ model: "bytedance/seedance-2.6", task: "text-to-video", prompt: "a fox", resolution: "720p", durationSec: 5 }));
+  assert.equal(job.providerJobId, "task-26");
+  assert.equal((calls[0]?.body as { model: string }).model, "dreamina-seedance-2-6-261215");
 });
 
 test("Seedance text-to-video posts the documented task body with the bearer key", async () => {
@@ -413,4 +425,22 @@ test("upstream text that echoes the key is masked on failed tasks and per-image 
   );
   assert.ok(!JSON.stringify(error.detail).includes(KEY), "per-image error leaks the key");
   assert.ok(!JSON.stringify(adapter.normalizeError(error)).includes(KEY));
+});
+
+test("Seedance 2.6 Flash enforces region, pricing units and source-preserving edit", async () => {
+  const model = "bytedance/seedance-2.6-flash";
+  const calls: Call[] = [];
+  const ctx = ctxWith([{ body: { id: "flash" } }], calls);
+  const edit = req({ model, task: "video-to-video", prompt: "snow", resolution: "1080p",
+    inputs: [{ role: "source-video", url: "https://example.test/source.mp4", mimeType: "video/mp4" }] });
+  await assert.rejects(adapter.submit(ctxWith([], calls, { region: "eu-west-1" }), edit), /ap-southeast-1/);
+  await assert.rejects(adapter.submit(ctx, { ...edit, durationSec: 5 }), /duration/);
+  await assert.rejects(adapter.submit(ctx, { ...edit, resolution: "4k" }), /resolution/);
+  assert.equal(calls.length, 0);
+  await adapter.submit(ctx, edit);
+  assert.deepEqual(calls[0]?.body, { model: "dreamina-seedance-2-6-flash-261215", resolution: "1080p",
+    content: [{ type: "text", text: "snow" }, { type: "video_url", role: "reference_video", video_url: { url: "https://example.test/source.mp4" } }],
+    ratio: "adaptive", duration: -1, watermark: false, omni_reference_task_type: "edit" });
+  const price = adapter.listModels().find((m) => m.id === model)?.pricing[0];
+  assert.deepEqual([price?.unit, price?.usd], ["1k-tokens", 4.7 / 1000]);
 });

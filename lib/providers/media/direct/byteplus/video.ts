@@ -1,6 +1,6 @@
 // Seedance video tasks on ModelArk: request body and task-state parsing.
-// https://docs.byteplus.com/en/docs/ModelArk/create-video-generation-task-api (read 2026-11-26)
-// https://docs.byteplus.com/en/docs/ModelArk/get-video-generation-task-api (read 2026-11-26)
+// https://docs.byteplus.com/en/docs/ModelArk/create-video-generation-task-api (read 2026-12-26)
+// https://docs.byteplus.com/en/docs/ModelArk/get-video-generation-task-api (read 2026-12-26)
 import type { MediaInput, MediaJobState, MediaModelSpec, MediaOutput, MediaSubmitRequest } from "../../contract.js";
 import { fail, mediaError } from "../_l2/errors.js";
 import { asRecord, asString } from "../_l2/http.js";
@@ -114,19 +114,19 @@ function invalid(message: string): never {
   return fail(P, "INVALID_PARAM", "invalid-request", message);
 }
 
-/** Seedance 2.5 keeps the source aspect ratio for edit, extend and frame-driven tasks, and edit keeps its duration. */
+/** Seedance 2.5/2.6 keeps the source aspect ratio for edit, extend and frame-driven tasks, and edit keeps its duration. */
 function timing(limits: SeedanceLimits, request: MediaSubmitRequest): { ratio?: string; duration?: number } {
   const fixedRatio =
-    limits.family === "2.5" && ["image-to-video", "video-to-video", "video-extend"].includes(request.task);
+    limits.family !== "2.0" && ["image-to-video", "video-to-video", "video-extend"].includes(request.task);
   if (fixedRatio && request.aspectRatio !== undefined && request.aspectRatio !== "adaptive") {
-    invalid("Seedance 2.5 keeps the source aspect ratio for " + request.task + "; aspectRatio must be adaptive");
+    invalid("Seedance 2.5/2.6 keeps the source aspect ratio for " + request.task + "; aspectRatio must be adaptive");
   }
   const out: { ratio?: string; duration?: number } = {};
   if (fixedRatio) out.ratio = "adaptive";
   else if (request.aspectRatio !== undefined) out.ratio = request.aspectRatio;
-  if (limits.family === "2.5" && request.task === "video-to-video") {
+  if (limits.family !== "2.0" && request.task === "video-to-video") {
     if (request.durationSec !== undefined)
-      invalid("Seedance 2.5 video editing keeps the source duration; omit durationSec");
+      invalid("Seedance 2.5/2.6 video editing keeps the source duration; omit durationSec");
     out.duration = -1;
   } else if (request.durationSec !== undefined) out.duration = request.durationSec;
   return out;
@@ -175,7 +175,7 @@ export function buildVideoBody(model: MediaModelSpec, request: MediaSubmitReques
   body.watermark = false;
   Object.assign(body, wireOptions);
   const taskType = TASK_TYPE[request.task];
-  if (limits.family === "2.5" && taskType) body.omni_reference_task_type = taskType;
+  if (limits.family !== "2.0" && taskType) body.omni_reference_task_type = taskType;
   return body;
 }
 

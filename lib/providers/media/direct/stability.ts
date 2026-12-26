@@ -1,20 +1,12 @@
-/**
- * Stability AI direct adapter (docs.stability.ai, read 2026-11-26).
- *
- * Multipart POSTs with "Authorization: Bearer". Synchronous routes answer with
- * the raw bytes when Accept is image/* or audio/*; async routes (creative
- * upscale, Stable Audio 3) answer 202 { id } and GET /v2beta/results/{id} or
- * /v2beta/audio/results/{id} returns 202 while working and the bytes (Accept
- * any type) when done. Result state comes from the "finish-reason" header; the
- * JSON field names of the base64 variant are not documented, so bytes are used.
+/** Stability retired its image API on 2026-12-10. Keep polling old job references.
+ * Stable Audio 2.5 answers with bytes, while 3 returns an asynchronous job ID.
+ * https://docs.stability.ai/release-notes
  */
-import { withImageForms, type ImageForm } from "./_l2/imageForm.js";
 import type {
   MediaAdapterContext, MediaJobRef, MediaJobState, MediaKind, MediaProviderAdapter, MediaSubmitRequest,
 } from "../contract.js";
 import { fail, makeError, MediaAdapterError, normalizeUnknownError, redactedTransportError } from "./_l4kit/errors.js";
 import { asRecord, httpError, readBody, readString } from "./_l4kit/http.js";
-import { withResolvedInputs } from "./_l4kit/inputBytes.js";
 import { findModel, requireApiKey } from "./_l4kit/request.js";
 import { byteResultRef, isSyncRef, readSyncResult } from "./_l4kit/syncJobs.js";
 import { buildStabilityBody } from "./stabilityBody.js";
@@ -72,8 +64,8 @@ export async function bytesResult(res: Response, kind: MediaKind): Promise<Media
 async function submit(ctx: MediaAdapterContext, request: MediaSubmitRequest): Promise<MediaJobRef> {
   const key = requireApiKey(PREFIX, LABEL, ctx);
   const model = findModel(PREFIX, STABILITY_MODELS, request.model);
-  const built = buildStabilityBody(model, await withResolvedInputs(PREFIX, ctx, request));
-  const accept = built.async ? "application/json" : `${model.kind}/*`;
+  const built = buildStabilityBody(model, request);
+  const accept = "audio/*";
   const res = await send(ctx, `${base(ctx)}${built.path}`, { method: "POST", headers: headers(key, accept), body: built.body }, key);
   await throwIfError(res, key);
   if (built.async && res.status === 202) {
@@ -97,7 +89,7 @@ async function poll(ctx: MediaAdapterContext, job: MediaJobRef): Promise<MediaJo
   }
   const key = requireApiKey(PREFIX, LABEL, ctx);
   const route = kind === "audio" ? "/v2beta/audio/results/" : "/v2beta/results/";
-  const res = await send(ctx, `${base(ctx)}${route}${job.providerJobId}`, { method: "GET", headers: headers(key, "*/*") }, key);
+  const res = await send(ctx, `${base(ctx)}${route}${job.providerJobId}`, { method: "GET", headers: headers(key, kind === "audio" ? "audio/*" : "*/*") }, key);
   await throwIfError(res, key);
   if (res.status === 202) return { status: "running" };
   if (res.status === 200) return bytesResult(res, kind);
@@ -120,15 +112,9 @@ export const adapter: MediaProviderAdapter = {
   errorPrefix: PREFIX,
   credential: { keyVocabulary: "stability", envVars: ["STABILITY_API_KEY"], configKey: "stabilityApiKey", consoleUrl: "https://platform.stability.ai/dashboard/api-keys" },
   inputTransport: "inline",
-  listModels: () => DECLARED,
+  listModels: () => STABILITY_MODELS,
   validateKey,
   submit,
   poll,
   normalizeError: (error) => normalizeUnknownError(PREFIX, error),
 };
-
-// The two image-to-image models need settings a plain form cannot fill, so they declare none.
-const DECLARED = withImageForms(STABILITY_MODELS, {
-  "stability/upscale-fast": { task: "image-upscale", images: 1, accepts: [] },
-  "stability/upscale-creative": { task: "image-upscale", images: 1, accepts: ["prompt", "negativePrompt", "seed"], requires: ["prompt"] },
-} satisfies Record<string, ImageForm>);

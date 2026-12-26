@@ -131,7 +131,10 @@ export function GenerationControlsPanel() {
   const geminiMatched = isGeminiApi && !isGeminiAuto ? parseCurrentGeminiSettings(currentSize) : null;
   const geminiSettings = geminiMatched ?? { ratio: "", res: "" };
   const isGeminiCustomSize = isGeminiApi && !isGeminiAuto && sizePreset === "custom" && !geminiMatched;
-  const geminiImageModel: GeminiImageModel = imageModel === "nano-banana-pro" ? "nano-banana-pro" : "nano-banana-2";
+  const geminiImageModel: GeminiImageModel = imageModel === "nano-banana-pro" || imageModel === "nano-banana-3" ? imageModel : "nano-banana-2";
+  const geminiResolutions = geminiImageModel === "nano-banana-3"
+    ? GEMINI_RESOLUTIONS.filter((resolution) => resolution.value !== "512")
+    : GEMINI_RESOLUTIONS;
 
   const [geminiCustomOpen, setGeminiCustomOpen] = useState(false);
   const [geminiDraftW, setGeminiDraftW] = useState(String(customW));
@@ -174,6 +177,7 @@ export function GenerationControlsPanel() {
   ];
   const geminiModelItems = [
     { value: "nano-banana-2" as const, label: "Nano", sub: "Banana 2" },
+    { value: "nano-banana-3" as const, label: "Nano", sub: "Banana 3" },
     { value: "nano-banana-pro" as const, label: "Nano", sub: "Banana Pro" },
   ];
   const providerCompat = isGrok
@@ -288,7 +292,7 @@ export function GenerationControlsPanel() {
         <div className="option-group">
           <div className="section-title">{t("size.grokResolutionTitle") || "Resolution"}</div>
           <div className="gemini-resolution-grid">
-            {GEMINI_RESOLUTIONS.map((r) => (
+            {geminiResolutions.map((r) => (
               <button
                 key={r.value}
                 type="button"

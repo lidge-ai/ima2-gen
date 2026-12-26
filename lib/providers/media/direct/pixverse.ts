@@ -23,29 +23,30 @@ const PREFIX = "PIXVERSE";
 const BASE = "https://app-api.pixverse.ai";
 const DOCS = "https://docs.platform.pixverse.ai/text-to-video-13016634e0";
 const PRICE = "https://docs.platform.pixverse.ai/pixverse-api-pricing-2394995m0";
-const resolutions = ["360p", "540p", "720p", "1080p"];
 const ratios = ["16:9", "9:16", "4:3", "3:4", "1:1", "2:3", "3:2", "21:9"];
-const durations = Array.from({ length: 15 }, (_, i) => i + 1);
-function model(id: "v6" | "c1", rates: readonly number[]): MediaModelSpec {
+function model(id: "v7" | "v6-max" | "v6" | "c1", rates: readonly number[]): MediaModelSpec {
+  const v7 = id === "v7";
+  const v6 = id === "v6";
+  const resolutions = v7 ? ["480p", "720p", "1080p", "2k"] : ["360p", "540p", "720p", "1080p"];
+  const durations = Array.from({ length: v7 ? 58 : 15 }, (_, i) => i + (v7 ? 3 : 1));
   return {
     id: `pixverse/pixverse-${id}`,
     upstreamId: id,
     vendor: "pixverse",
-    label: `PixVerse ${id.toUpperCase()}`,
+    label: id === "v6-max" ? "PixVerse V6 Max" : `PixVerse ${id.toUpperCase()}`,
     kind: "video",
-    tasks:
-      id === "v6"
-        ? ["text-to-video", "image-to-video", "video-extend", "reference-to-video"]
-        : ["text-to-video", "image-to-video", "reference-to-video"],
+    tasks: v6
+      ? ["text-to-video", "image-to-video", "video-extend", "reference-to-video"]
+      : id === "c1" ? ["text-to-video", "image-to-video", "reference-to-video"] : ["text-to-video", "image-to-video"],
     params: {
       durationsSec: durations,
       resolutions,
       aspectRatios: ratios,
-      maxReferenceImages: 10,
+      maxReferenceImages: v7 || id === "v6-max" ? 1 : 10,
       ...(id === "v6" ? { maxReferenceVideos: 2 } : {}),
       nativeAudio: true,
       seed: true,
-      ...(id === "v6"
+      ...(v6
         ? {
             // Extend keeps the source's ratio and sound.
             inputs: [{ role: "source-video" as const, min: 1, max: 1, tasks: ["video-extend" as const] }],
@@ -59,19 +60,19 @@ function model(id: "v6" | "c1", rates: readonly number[]): MediaModelSpec {
       ...rates.map((credits, i) => ({
         unit: "second" as const,
         usd: credits / 225,
-        variant: `${resolutions[i % 4]} audio ${i < 4 ? "off" : "on"}, no video references; ` +
+        variant: v7 ? `${resolutions[i]} all audio settings` : `${resolutions[i % 4]} audio ${i < 4 ? "off" : "on"}, no video references; ` +
           `${credits} credits/s, 225 credits/USD`,
         source: PRICE,
-        checkedAt: "2026-11-26",
+        checkedAt: "2026-12-26",
       })),
-      ...(id === "v6"
+      ...(v6
         ? rates.map((rate, i) => ({
             unit: "second" as const,
             usd: (rate * 2) / 225,
             variant: `${resolutions[i % 4]} audio ${i < 4 ? "off" : "on"}, video references; ` +
               `${rate * 2} credits/s, 225 credits/USD`,
             source: PRICE,
-            checkedAt: "2026-11-26",
+            checkedAt: "2026-12-26",
           }))
         : []),
     ],
@@ -79,6 +80,8 @@ function model(id: "v6" | "c1", rates: readonly number[]): MediaModelSpec {
   };
 }
 const models: MediaModelSpec[] = [
+  model("v7", [8, 16, 32, 60]),
+  model("v6-max", [6, 9, 11, 22, 9, 11, 15, 28]),
   model("v6", [5, 7, 9, 18, 7, 9, 12, 23]),
   model("c1", [6, 8, 10, 19, 8, 10, 13, 24]),
   {
@@ -227,8 +230,8 @@ function validate(request: MediaSubmitRequest, spec: MediaModelSpec): void {
     return;
   }
   if (
-    !request.prompt ||
-    request.prompt.length > 2048 ||
+    (!request.prompt?.trim() && !(spec.upstreamId === "v7" && request.task === "image-to-video")) ||
+    (request.prompt?.length ?? 0) > 2048 ||
     request.durationSec === undefined ||
     !request.resolution
   )

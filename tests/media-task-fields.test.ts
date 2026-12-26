@@ -74,7 +74,7 @@ test("the edit, extend and upscale routes are declared where a plain form can ru
   const by = (adapterId: string, task: MediaTask) => declared.filter((r) => r.adapter.id === adapterId && r.task === task).map((r) => r.spec.id);
   assert.deepEqual(by("xai-video", "video-extend"), ["xai/grok-imagine-video"]);
   assert.deepEqual(by("pixverse", "video-extend"), ["pixverse/pixverse-v6"]);
-  assert.equal(by("byteplus", "video-extend").length, 5);
+  assert.equal(by("byteplus", "video-extend").length, 7);
   assert.deepEqual(by("minimax", "video-upscale"), ["minimax/hailuo-h3-regen"]);
   assert.ok(by("fal", "video-to-video").length > 0 && by("fal", "video-upscale").length > 0);
   assert.ok(declared.length >= 30, "expected the edit routes to be declared, got " + declared.length);
@@ -159,4 +159,24 @@ test("the catalog carries the declaration on each route", async () => {
   assert.deepEqual(grok.params.taskFields!["video-to-video"], { accepts: ["prompt"], requires: ["prompt"] });
   assert.deepEqual(grok.params.taskFields!["video-extend"]!.accepts, ["prompt", "durationSec"]);
   assert.equal(grok.params.taskFields!["text-to-video"], undefined);
+});
+
+test("catalog exposes verified direct IDs with their own key gates, never retired Stability images", async () => {
+  const registry = new MediaRegistry(BUILTIN_MEDIA_ADAPTERS);
+  const keys = await MediaKeySnapshot.load("/nonexistent/ima2-config.json", {});
+  const { models } = buildMediaCatalog(registry, keys);
+  for (const [id, adapter, upstream] of [
+    ["google/nano-banana-3", "google-image", "gemini-nano-banana-3"],
+    ["bytedance/seedance-2.6", "byteplus", "dreamina-seedance-2-6-261215"],
+    ["bytedance/seedance-2.6-flash", "byteplus", "dreamina-seedance-2-6-flash-261215"],
+    ["pixverse/pixverse-v7", "pixverse", "v7"], ["pixverse/pixverse-v6-max", "pixverse", "v6-max"],
+    ["elevenlabs/eleven-flash-v2.5", "elevenlabs", "eleven_flash_v2_5"],
+  ]) {
+    const route = models.find((m) => m.id === id)?.routes.find((r) => r.adapter === adapter);
+    assert.ok(route, id);
+    assert.equal(route.upstreamId, upstream);
+    assert.equal(route.hasKey, false);
+    assert.ok(route.pricing.length && route.pricing.every((p) => p.usd > 0 && p.checkedAt === "2026-12-26"));
+  }
+  assert.ok(!models.some((m) => m.kind === "image" && m.routes.some((r) => r.adapter === "stability")));
 });

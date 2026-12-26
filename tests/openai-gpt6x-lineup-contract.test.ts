@@ -17,7 +17,7 @@ import { normalizePromptBuilderModel } from "../lib/promptBuilder/requestSchema.
 import { reconcileCoreSelection, selectCoreProvider } from "../ui/src/lib/coreSelection.ts";
 import type * as Persistence from "../ui/src/store/coreSelectionPersistence.ts";
 
-const lineup = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"];
+const lineup = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"];
 const savedContext = { config: { apiProvider: { defaultImageModel: "gpt-5.6-luna" } } } as Parameters<typeof resolveProviderOptions>[0];
 class MemoryStorage {
   rows = new Map<string, string>();

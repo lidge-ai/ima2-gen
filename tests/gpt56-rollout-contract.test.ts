@@ -53,7 +53,7 @@ describe("gpt-5.6 rollout: validators", () => {
 
 describe("gpt-5.6 rollout: runtime config", () => {
   it("config advertises the GPT-6.x lineup on OAuth and max effort", () => {
-    assert.deepEqual([...config.imageModels.valid], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]);
+    assert.deepEqual([...config.imageModels.valid], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]);
     assert.ok(config.imageModels.validReasoningEfforts.has("max"));
   });
 });

@@ -73,10 +73,12 @@ export const IMAGE_MODEL_OPTIONS: Array<{
   { value: "gpt-6.1-terra", shortLabel: "6.1t", fullLabelKey: "settings.imageModel.gpt61Terra" },
   { value: "gpt-6.2-sol", shortLabel: "6.2s", fullLabelKey: "settings.imageModel.gpt62Sol" },
   { value: "gpt-6.2-astra", shortLabel: "6.2a", fullLabelKey: "settings.imageModel.gpt62Astra" },
+  { value: "gpt-6.3-astra", shortLabel: "6.3a", fullLabelKey: "settings.imageModel.gpt63Astra" },
   { value: "grok-imagine-image-2.0", shortLabel: "grok2", fullLabelKey: "settings.imageModel.grokImagine20" },
   { value: "grok-imagine-image", shortLabel: "grok", fullLabelKey: "settings.imageModel.grokImagine" },
   { value: "nano-banana-2", shortLabel: "nb2 agy", fullLabelKey: "settings.imageModel.nanoBanana2", providerHint: "agy" },
   { value: "nano-banana-2", shortLabel: "nb2 api", fullLabelKey: "settings.imageModel.nanoBanana2Api", providerHint: "gemini-api" },
+  { value: "nano-banana-3", shortLabel: "nb3 api", fullLabelKey: "settings.imageModel.nanoBanana3Api", providerHint: "gemini-api" },
   { value: "nano-banana-pro", shortLabel: "nbp agy", fullLabelKey: "settings.imageModel.nanoBananaPro", providerHint: "agy" },
   { value: "nano-banana-pro", shortLabel: "nbp api", fullLabelKey: "settings.imageModel.nanoBananaPro", providerHint: "gemini-api" },
   { value: "openai/gpt-image-2/text-to-image", shortLabel: "atlas", fullLabelKey: "settings.imageModel.atlasCloudGptImage2", providerHint: "atlascloud" },
@@ -107,7 +109,7 @@ export const OAUTH_IMAGE_MODEL_OPTIONS = IMAGE_MODEL_OPTIONS.filter(
 );
 
 /** OpenAI API key lane: the models the OpenAI API serves, its own default first. */
-const API_PICKER_ORDER = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"];
+const API_PICKER_ORDER = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"];
 export const API_IMAGE_MODEL_OPTIONS = API_PICKER_ORDER
   .map((value) => IMAGE_MODEL_OPTIONS.find((option) => option.value === value))
   .filter((option): option is OpenAIOption => option !== undefined && API_MODEL_VALUES.has(option.value));

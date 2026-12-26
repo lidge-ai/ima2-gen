@@ -13,13 +13,13 @@ const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const CORE_IDS = ["oauth", "api", "grok", "grok-api", "agy", "gemini-api", "atlascloud", "minimax", "nai", "comfy"];
 // GPT OAuth keeps only GPT-6; the API-key lane keeps its own GPT list.
-const OAUTH_MODELS = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"];
-const API_MODELS = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"];
+const OAUTH_MODELS = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"];
+const API_MODELS = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"];
 const CLI_IMAGE_MODELS = [
   ...OAUTH_MODELS,
   ...API_MODELS.filter((id) => !OAUTH_MODELS.includes(id)),
   "grok-imagine-image-2.0", "grok-imagine-image",
-  "nano-banana-2", "nano-banana-pro", "image-01", "image-01-live", "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
+  "nano-banana-2", "nano-banana-pro", "nano-banana-3", "image-01", "image-01-live", "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
   "nai-diffusion-5-full", "nai-diffusion-5-curated", "nai-diffusion-4-5-full", "nai-diffusion-4-5-curated",
 ];
 
@@ -44,7 +44,7 @@ describe("core provider registry parity", () => {
     assert.deepEqual(models("oauth", "image"), OAUTH_MODELS);
     assert.deepEqual(models("api", "image"), API_MODELS);
     assert.deepEqual(models("grok", "image"), ["grok-imagine-image-2.0", "grok-imagine-image"]);
-    assert.deepEqual(models("gemini-api", "image"), ["nano-banana-2", "nano-banana-pro"]);
+    assert.deepEqual(models("gemini-api", "image"), ["nano-banana-2", "nano-banana-pro", "nano-banana-3"]);
     assert.deepEqual(models("atlascloud", "image"), [
       "openai/gpt-image-2/text-to-image", "openai/gpt-image-2/edit",
     ]);

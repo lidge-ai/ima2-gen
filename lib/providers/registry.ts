@@ -33,6 +33,7 @@ export const REGISTRY = [
       { id: "gpt-6.1-terra", aliases: ["terra"], kind: "image", supports: OAUTH_IMAGES },
       { id: "gpt-6.2-sol", aliases: ["sol"], kind: "image", supports: OAUTH_IMAGES },
       { id: "gpt-6.2-astra", aliases: ["astra"], kind: "image", supports: OAUTH_IMAGES },
+      { id: "gpt-6.3-astra", kind: "image", supports: OAUTH_IMAGES },
     ],
     referenceLimits: {},
     elementTaxonomy: "gpt",
@@ -56,6 +57,7 @@ export const REGISTRY = [
       { id: "gpt-6.1-terra", kind: "image", supports: RESPONSES },
       { id: "gpt-6.2-sol", kind: "image", supports: RESPONSES },
       { id: "gpt-6.2-astra", kind: "image", supports: RESPONSES },
+      { id: "gpt-6.3-astra", kind: "image", supports: RESPONSES },
     ],
     referenceLimits: {},
     elementTaxonomy: "gpt",
@@ -142,6 +144,7 @@ export const REGISTRY = [
     models: [
       { id: "nano-banana-2", kind: "image", supports: EDIT },
       { id: "nano-banana-pro", kind: "image", supports: EDIT },
+      { id: "nano-banana-3", kind: "image", supports: EDIT },
     ],
     referenceLimits: { image: 3, edit: 3 },
     elementTaxonomy: "gemini",

@@ -36,7 +36,7 @@ function authCases(get: GetFixture) {
 }
 
 function wireCases(get: GetFixture) {
-  for (const [model, native] of [["nano-banana-2", "gemini-3.1-flash-image"], ["nano-banana-pro", "gemini-3-pro-image"], ["fixture-native-model", "fixture-native-model"]])
+  for (const [model, native] of [["nano-banana-2", "gemini-3.1-flash-image"], ["nano-banana-pro", "gemini-3-pro-image"], ["nano-banana-3", "gemini-nano-banana-3"], ["fixture-native-model", "fixture-native-model"]])
     it(`model alias/pass-through ${model}`, async () => {
       const f = get(); f.respond(() => success(), publicUrl(native));
       await f.run("alias", { model }); assert.equal(f.calls.length, 1);
