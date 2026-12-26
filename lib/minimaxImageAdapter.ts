@@ -1,3 +1,4 @@
+import { getProvider } from "./providers/registry.js";
 import { thrownFields } from "./errInfo.js";
 // lib/minimaxImageAdapter.ts — MiniMax image-generation adapter.
 //
@@ -13,7 +14,7 @@ import { deriveReferenceLimit } from "./providers/derive.js";
 export const MINIMAX_TEXT_TO_IMAGE_MODEL = "image-01";
 export const MINIMAX_IMAGE_TO_IMAGE_MODEL = "image-01-live";
 
-const MINIMAX_TIMEOUT_MS = 120_000;
+const MINIMAX_TIMEOUT_MS = getProvider("minimax").limits.timeoutMs;
 // Node fetch otherwise times out after five minutes while waiting for headers.
 // The per-generation AbortSignal bounds the entire H3 operation instead.
 // The runtime accepts Undici's dispatch protocol. Node's bundled type definitions
@@ -25,7 +26,7 @@ const h3Transport = {
 
 // Mirrors lib/grokImageCore.ts: a provider URL is untrusted input, so the
 // download is capped instead of being buffered in full.
-const MAX_IMAGE_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_IMAGE_DOWNLOAD_BYTES = getProvider("minimax").limits.maxInputBytes!;
 
 const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
 

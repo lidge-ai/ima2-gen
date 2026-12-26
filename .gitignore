@@ -99,3 +99,5 @@ cache/
 !devlog/_plan/260925_readme_release/**
 !devlog/_fin/260926_pr325_merge_release/
 !devlog/_fin/260926_pr325_merge_release/**
+
+/packages/provider-agy/index.js

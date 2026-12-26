@@ -112,8 +112,7 @@ function lane(
 }
 
 function oauthLane(ctx: RuntimeContext, image: McpModelEntry[]): ModelLaneDto {
-  const ready = ctx.oauthReadyState === "ready";
-  const reason = ready ? undefined : `GPT OAuth ${ctx.oauthReadyState ?? "not ready"}`;
+  const { ok: ready, reason } = getProviderAdapter(ctx, "oauth").validateAuth();
   return lane(
     { status: ready ? "ready" : "disconnected", ...(reason ? { reason } : {}) },
     { image: ctx.config.imageModels.default },
@@ -139,11 +138,10 @@ function apiLane(ctx: RuntimeContext, image: McpModelEntry[]): ModelLaneDto {
  */
 function grokLaneState(ctx: RuntimeContext): LaneState {
   const creds = loadGrokCredentials(ctx.grokAuthHomeDir);
-  if (!creds) return { status: "disconnected", reason: "Grok login required" };
-  if (creds.expiresAt !== undefined && Date.now() >= creds.expiresAt && !creds.refreshToken) {
-    return { status: "disconnected", reason: "Grok session expired" };
-  }
-  return { status: "ready" };
+  const auth = getProviderAdapter(ctx, "grok").validateAuth(creds ? {
+    grok: { expired: creds.expiresAt !== undefined && Date.now() >= creds.expiresAt, refreshable: !!creds.refreshToken },
+  } : {});
+  return auth.ok ? { status: "ready" } : { status: "disconnected", reason: auth.reason };
 }
 
 function grokLane(ctx: RuntimeContext, provider: "grok" | "grok-api" = "grok"): ModelLaneDto {
@@ -169,12 +167,12 @@ function grokApiLane(ctx: RuntimeContext): ModelLaneDto {
   return lane(state, { ...grok.defaults }, grok.models);
 }
 
-function agyLane(installed: boolean): ModelLaneDto {
-  const state: LaneState = installed
-    ? { status: "ready", reason: "binary installed; login cannot be probed" }
-    : { status: "disconnected", reason: "binary not installed" };
+function agyLane(ctx: RuntimeContext, installed: boolean): ModelLaneDto {
+  const adapter = getProviderAdapter(ctx, "agy");
+  const auth = adapter.validateAuth({ agyInstalled: installed });
+  const state: LaneState = { status: auth.ok ? "ready" : "disconnected", reason: auth.reason };
   return lane(state, { image: "nano-banana-2" }, {
-    image: entries("agy", deriveModels("agy", "image")), video: [],
+    image: entries("agy", adapter.listModels().map(model => model.id)), video: [],
   });
 }
 
@@ -193,14 +191,6 @@ function atlasCloudLane(ctx: RuntimeContext): ModelLaneDto {
   // The adapter owns auth state and the model list; the DTO projection stays
   // here, so /api/models keeps its exact shape.
   const adapter = getProviderAdapter(ctx, "atlascloud");
-  if (!adapter) {
-    const fallback: LaneState = ctx.atlasCloudApiKey
-      ? { status: "ready" }
-      : { status: "key-missing", reason: "Atlas Cloud API key missing" };
-    return lane(fallback, { image: ATLASCLOUD_TEXT_TO_IMAGE_MODEL }, {
-      image: entries("atlascloud", deriveModels("atlascloud", "image")), video: [],
-    });
-  }
   const auth = adapter.validateAuth();
   const state: LaneState = auth.ok
     ? { status: "ready" }
@@ -215,14 +205,6 @@ function minimaxLane(ctx: RuntimeContext): ModelLaneDto {
   // adapter owns auth state and the model list; the DTO projection stays here,
   // so /api/models keeps its exact shape.
   const adapter = getProviderAdapter(ctx, "minimax");
-  if (!adapter) {
-    const fallback: LaneState = ctx.minimaxApiKey
-      ? { status: "ready" }
-      : { status: "key-missing", reason: "MiniMax API key missing" };
-    return lane(fallback, { image: MINIMAX_TEXT_TO_IMAGE_MODEL }, {
-      image: entries("minimax", deriveModels("minimax", "image")), video: [],
-    });
-  }
   const auth = adapter.validateAuth();
   const state: LaneState = auth.ok
     ? { status: "ready" }
@@ -234,14 +216,6 @@ function minimaxLane(ctx: RuntimeContext): ModelLaneDto {
 
 function naiLane(ctx: RuntimeContext): ModelLaneDto {
   const adapter = getProviderAdapter(ctx, "nai");
-  if (!adapter) {
-    const fallback: LaneState = ctx.naiApiKey
-      ? { status: "ready" }
-      : { status: "key-missing", reason: "NovelAI API token missing" };
-    return lane(fallback, { image: NAI_DEFAULT_IMAGE_MODEL }, {
-      image: entries("nai", deriveModels("nai", "image")), video: [],
-    });
-  }
   const auth = adapter.validateAuth();
   const state: LaneState = auth.ok
     ? { status: "ready" }
@@ -314,7 +288,7 @@ async function buildCoreLanes(ctx: RuntimeContext, agyInstalled: boolean, deps: 
     api: apiLane(ctx, entries("api", ctx.config.apiProvider.validImageModels)),
     grok: grokLane(ctx),
     "grok-api": grokApiLane(ctx),
-    agy: agyLane(agyInstalled),
+    agy: agyLane(ctx, agyInstalled),
     "gemini-api": geminiLane(ctx),
     atlascloud: atlasCloudLane(ctx),
     minimax: minimaxLane(ctx),

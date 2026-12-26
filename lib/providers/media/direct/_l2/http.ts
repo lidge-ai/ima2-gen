@@ -5,7 +5,7 @@ import { fail, redactSecrets } from "./errors.js";
 export interface JsonRequest {
   method?: "GET" | "POST" | "DELETE";
   url: string;
-  redirect?: RequestRedirect;
+  redirect?: RequestInit["redirect"];
   headers?: Readonly<Record<string, string>>;
   body?: unknown;
 }

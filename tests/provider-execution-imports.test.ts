@@ -179,11 +179,13 @@ test("internal forbidden edges reject aliases, reexports and literal dynamic imp
 
 test("the actual public-family-operation-transport and compatibility edges remain allowed", () => {
   for (const [file, target] of [
-    ["lib/providers/execution/index.ts", "lib/providers/adapters/openaiExecution"],
+    ["lib/providers/execution/index.ts", "lib/providers/adapters/index"],
+    ["lib/providers/adapters/index.ts", "lib/providers/adapters/family"],
+    ["lib/providers/adapters/family.ts", "lib/providers/adapters/openaiExecution"],
     ["lib/providers/adapters/openaiExecution.ts", "lib/providers/adapters/openaiOperations"],
     ["lib/providers/adapters/openaiOperations.ts", "lib/responsesTransport"],
     ["lib/responsesImageAdapter.ts", "lib/providers/adapters/openaiOperations"],
-    ["lib/providers/execution/index.ts", "lib/providers/adapters/grokExecution"],
+    ["lib/providers/adapters/family.ts", "lib/providers/adapters/grokExecution"],
     ["lib/providers/adapters/grokExecution.ts", "lib/providers/adapters/grokOperations"],
     ["lib/providers/adapters/grokExecution.ts", "lib/providers/adapters/grokMultimodeOperations"],
     ["lib/providers/adapters/grokExecution.ts", "lib/grokImagePlanner"],
@@ -199,7 +201,7 @@ test("the actual public-family-operation-transport and compatibility edges remai
     ["lib/grokImageAdapter.ts", "lib/grokImagePlanner"],
     ["lib/grokImageAdapter.ts", "lib/providers/adapters/grokOperations"],
     ["lib/grokMultimodeAdapter.ts", "lib/providers/adapters/grokMultimodeOperations"],
-    ["lib/providers/execution/index.ts", "lib/providers/adapters/googleExecution"],
+    ["lib/providers/adapters/family.ts", "lib/providers/adapters/googleExecution"],
     ["lib/providers/adapters/googleExecution.ts", "lib/providers/adapters/agyOperations"],
     ["lib/providers/adapters/googleExecution.ts", "lib/providers/adapters/geminiOperations"],
     ["lib/providers/adapters/agyOperations.ts", "lib/agyProcess"],

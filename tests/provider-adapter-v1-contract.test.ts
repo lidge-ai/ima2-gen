@@ -40,6 +40,7 @@ function contextWith(key: string | undefined): RuntimeContext {
   // as the keys. That state must arrive through RuntimeContext — a module-level
   // store cache could not be empty and non-empty for the two calls below.
   return {
+    oauthReadyState: key ? "ready" : "starting",
     apiKey: key,
     xaiApiKey: key,
     geminiApiKey: key,
@@ -59,6 +60,9 @@ const withoutKey = contextWith(undefined);
  * for every lane the suite iterates.
  */
 const EXPECTED_AUTH_REASON: Record<string, RegExp> = {
+  oauth: /GPT OAuth starting/,
+  grok: /Grok login required/,
+  agy: /binary not installed/,
   api: /OpenAI API key missing/,
   "grok-api": /xAI API key missing/,
   "gemini-api": /Gemini API key or Vertex service account missing/,
@@ -68,8 +72,8 @@ const EXPECTED_AUTH_REASON: Record<string, RegExp> = {
   nai: /NovelAI API token missing/,
 };
 
-test("at least one adapter is registered", () => {
-  assert.ok(listProviderAdapters(withKey).length >= 1);
+test("every registry lane has exactly one adapter", () => {
+  assert.deepEqual(listProviderAdapters(withKey).map(a => a.laneId).sort(), REGISTRY.map(p => p.id).sort());
 });
 
 test("every adapter implements the required members", () => {
@@ -121,7 +125,8 @@ test("no adapter source hard-codes a model id", () => {
   // failure the capability registry was built to prevent.
   for (const adapter of listProviderAdapters(withKey)) {
     const source = readFileSync(
-      new URL(`../lib/providers/adapters/${adapter.laneId}.ts`, import.meta.url),
+      new URL(adapter.laneId === "agy" ? "../packages/provider-agy/index.ts"
+        : `../lib/providers/adapters/${adapter.laneId}.ts`, import.meta.url),
       "utf8",
     );
     for (const model of getProvider(adapter.laneId).models) {
@@ -142,11 +147,13 @@ test("validateAuth reflects live credentials from the runtime context", () => {
     const expectedReason = EXPECTED_AUTH_REASON[adapter.laneId];
     assert.ok(expectedReason, `add ${adapter.laneId} to EXPECTED_AUTH_REASON`);
 
-    assert.deepEqual(adapter.validateAuth(), { ok: true }, `${adapter.laneId} with key`);
+    const ready = adapter.validateAuth({ agyInstalled: true, grok: { expired: false, refreshable: false } });
+    assert.deepEqual(ready, adapter.laneId === "agy"
+      ? { ok: true, reason: "binary installed; login cannot be probed" } : { ok: true }, adapter.laneId);
 
     const absent = getProviderAdapter(withoutKey, adapter.laneId);
     assert.ok(absent);
-    const result = absent!.validateAuth();
+    const result = absent!.validateAuth({ agyInstalled: false });
     assert.equal(result.ok, false, `${adapter.laneId} without key`);
     assert.match(result.reason ?? "", expectedReason);
   }
@@ -191,11 +198,12 @@ test("an existing provider-specific code is preserved, not double-prefixed", () 
   assert.equal(normalized.code, "MINIMAX_IMAGE_INVALID");
 });
 
-test("an unregistered lane returns null so its current path is untouched", () => {
-  // OAuth proxy readiness, Grok health and Antigravity binary detection are async.
-  for (const lane of ["oauth", "grok", "agy"] as const) {
-    assert.equal(getProviderAdapter(withKey, lane), null, `${lane} needs async readiness before descriptor registration`);
-  }
+test("unprobed binary and expired login fail closed, refreshable login remains ready", () => {
+  assert.deepEqual(getProviderAdapter(withKey, "agy").validateAuth(), { ok: false, reason: "binary not probed" });
+  const grok = getProviderAdapter(withKey, "grok");
+  assert.deepEqual(grok.validateAuth({ grok: { expired: true, refreshable: false } }),
+    { ok: false, reason: "Grok session expired" });
+  assert.deepEqual(grok.validateAuth({ grok: { expired: true, refreshable: true } }), { ok: true });
 });
 
 for (const { name, credentials, expected } of [
@@ -210,15 +218,13 @@ for (const { name, credentials, expected } of [
   });
 }
 
-test("legacy lanes own their execution", () => {
-  for (const lane of ["nai", "minimax", "atlascloud", "comfy"] as const) {
-    assert.equal(typeof getProviderAdapter(withKey, lane)?.prepareImageExecution, "function", lane);
+test("every adapter owns typed image execution", () => {
+  for (const adapter of listProviderAdapters(withKey)) {
+    assert.equal(typeof adapter.prepareImageExecution, "function", adapter.laneId);
   }
-  for (const lane of ["api", "grok-api", "gemini-api"] as const) {
-    const adapter = getProviderAdapter(withKey, lane);
-    assert.ok(adapter, `${lane} descriptor must be registered`);
-    assert.equal(adapter.prepareImageExecution, undefined, lane);
-  }
+  const source = readFileSync(new URL("../lib/providers/execution/index.ts", import.meta.url), "utf8");
+  assert.match(source, /getProviderAdapter\(ctx, request.provider\).prepareImageExecution/);
+  assert.doesNotMatch(source, /prepare(?:Google|Grok|Openai|Legacy)Execution/);
 });
 
 test("api normalizes errors without a provider prefix", () => {

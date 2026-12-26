@@ -72,6 +72,8 @@
   "files": [
     "bin/**/*.js",
     "lib/**/*.js",
+    "packages/provider-agy/index.js",
+    "packages/provider-agy/package.json",
     "routes/**/*.js",
     "skills/",
     "integrations/comfyui/ima2_gen_bridge/__init__.py",
