@@ -315,6 +315,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/server-code-preservation.test.ts`
 - `tests/service-command-contract.test.ts`
 - `tests/service-manager-parse.test.ts`
+- `tests/service-windows-stop.test.ts`
 - `tests/showcase-routes.test.ts`
 - `tests/size-nudge-contract.test.ts`
 - `tests/skill-video-claims-contract.test.ts`
