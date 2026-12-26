@@ -80,6 +80,11 @@ export const WINDOWS_TASK_QUERY = [
   "$scheduler = New-Object -ComObject Schedule.Service",
   "$scheduler.Connect()",
   `try { $task = $scheduler.GetFolder('\\').GetTask('${WINDOWS_TASK}') } catch [System.IO.FileNotFoundException] { 'Registered=0'; exit 0 }`,
+  "$actions = $task.Definition.Actions",
+  "$expected = Join-Path $env:LOCALAPPDATA 'ima2\\ima2-service.js'",
+  "$hostPath = Join-Path $env:SystemRoot 'System32\\wscript.exe'",
+  "$argsExpected = '//B //Nologo //E:jscript \"' + $expected + '\"'",
+  "if ($actions.Count -ne 1 -or [Environment]::ExpandEnvironmentVariables($actions.Item(1).Path) -ne $hostPath -or $actions.Item(1).Arguments -ne $argsExpected) { 'ForeignTask=1'; exit 0 }",
   '"State=$($task.State)"',
   "foreach ($instance in $task.GetInstances(0)) {",
   `  foreach ($shell in Get-CimInstance Win32_Process -Filter "ParentProcessId=$($instance.EnginePID) AND Name='cmd.exe'") {`,
@@ -91,7 +96,7 @@ export const WINDOWS_TASK_QUERY = [
 /** WINDOWS_TASK_QUERY output: State=<n> (4 is running) and ServerPID=<n> while a server runs. */
 export function parseTaskQuery(text: string): { pid: number | null; active: boolean } | null {
   const state = /^State=(\d+)\r?$/m.exec(text)?.[1];
-  if (state === undefined) return null;
+  if (!state || !/^[1-4]$/.test(state) || (text.match(/^ServerPID=/gm)?.length ?? 0) > 1) return null;
   const pid = Number(/^ServerPID=(\d+)\r?$/m.exec(text)?.[1]);
   return { pid: Number.isInteger(pid) && pid > 0 ? pid : null, active: state === "4" };
 }
@@ -171,11 +176,17 @@ function inspectSystemd(run: Runner, exists: (p: string) => boolean, readFile: (
 
 function inspectTaskScheduler(run: Runner, exists: (p: string) => boolean, readFile: (p: string) => string): ManagerState {
   if (!exists(windowsLauncherPath())) return { state: "absent" };
+  return queryWindowsTask(run, readFile);
+}
+
+/** Mutating commands must check for a name collision even without a local launcher. */
+export function queryWindowsTask(run: Runner = defaultRunner, readFile = (p: string) => readFileSync(p, "utf8")): ManagerState {
   const script = Buffer.from(WINDOWS_TASK_QUERY, "utf16le").toString("base64");
   const r = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", script]);
   if (!r.ok) return { state: "unknown", reason: `Task Scheduler query failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}` };
   // A launcher whose task was deleted is a dormant registration.
   if (/^Registered=0\r?$/m.test(r.stdout)) return { state: "absent" };
+  if (r.stdout.trim() === "ForeignTask=1") return { state: "unknown", reason: "ima2-server points to another launcher" };
   const parsed = parseTaskQuery(r.stdout);
   if (!parsed) return { state: "unknown", reason: "Task Scheduler query printed no task state" };
   return { state: "bound", kind: "task-scheduler", ...parsed, configDir: readConfigDir(windowsLauncherPath(), readFile) };

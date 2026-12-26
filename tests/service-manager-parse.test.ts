@@ -106,3 +106,56 @@ test("the service's config dir comes from the plist, unit or launcher, else the 
   assert.equal(parseServiceConfigDir(renderWindowsLauncher(LAUNCHER_INPUT), "C:\\Users\\me"), join("C:\\Users\\me", ".ima2"));
   assert.equal(parseServiceConfigDir("<key>IMA2_SERVICE</key><string>1</string>", "/home/me"), join("/home/me", ".ima2"));
 });
+
+test("Windows uninstall preserves both artifacts when Task Scheduler refuses deletion", async (t) => {
+  const { default: processes } = await import("node:child_process");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { dirname } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "ima2-task-"));
+  const old = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = dir;
+  const calls: string[] = [];
+  const fake = t.mock.method(processes, "execFileSync", (_cmd: string, args: string[]) => {
+    calls.push(args[0]!);
+    if (args[0] === "/Delete") throw new Error("Access denied");
+    return "";
+  });
+  syncBuiltinESMExports();
+  try {
+    const { deleteTask } = await import("../bin/lib/serviceWindows.js");
+    const launcher = windowsLauncherPath();
+    const xml = join(dirname(launcher), "ima2-service.xml");
+    mkdirSync(dirname(launcher), { recursive: true });
+    for (const file of [launcher, xml]) writeFileSync(file, "original");
+    assert.throws(() => deleteTask(), /Access denied/);
+    assert.ok(existsSync(launcher) && existsSync(xml));
+    assert.deepEqual(calls, ["/Delete"]);
+    deleteTask((_cmd, args) => {
+      assert.deepEqual(args, ["/Delete", "/F", "/TN", "ima2-server"]);
+      return { ok: true, stdout: "", stderr: "" };
+    });
+    assert.ok(!existsSync(launcher) && !existsSync(xml));
+  } finally {
+    fake.mock.restore();
+    syncBuiltinESMExports();
+    if (old === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = old;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("Windows mutations reject a name collision, an unreadable query and a different profile", async () => {
+  const { checkedTask } = await import("../bin/lib/serviceWindows.js");
+  const { queryWindowsTask } = await import("../bin/lib/serviceManager.js");
+  const launcher = renderWindowsLauncher({ ...LAUNCHER_INPUT, configDir: "/mine" });
+  const query = (stdout: string) => queryWindowsTask(() => ({ ok: true, stdout, stderr: "" }), () => launcher);
+  assert.throws(() => checkedTask("/mine", query("ForeignTask=1"), launcher), /another launcher/);
+  assert.throws(() => checkedTask("/mine", query("State=0"), launcher), /no task state/);
+  assert.throws(() => checkedTask("/mine", query("State=4\nServerPID=1\nServerPID=2"), launcher), /no task state/);
+  assert.throws(() => checkedTask("/other", query("State=3"), launcher), /config directory/);
+  assert.throws(() => checkedTask("/mine", query("State=3"), "garbage"), /config directory/);
+  assert.equal(checkedTask("/mine", query("State=3"), launcher).state, "bound");
+  assert.equal(checkedTask("/mine", query("Registered=0"), launcher).state, "absent");
+});
