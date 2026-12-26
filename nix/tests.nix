@@ -15,6 +15,9 @@
   lib,
   stdenv,
   nodejs,
+  git,
+  python3,
+  coreutils,
   src,
   rootModules,
   uiModules,
@@ -24,14 +27,28 @@ stdenv.mkDerivation (finalAttrs: {
   version = (lib.importJSON (src + "/package.json")).version;
   inherit src;
 
-  nativeBuildInputs = [ nodejs ];
+  nativeBuildInputs = [ nodejs git python3 coreutils ];
 
   dontConfigure = true;
 
   buildPhase = ''
     runHook preBuild
     set -o pipefail
+    # The default TMPDIR contains the unpacked checkout. The database guard
+    # must still distinguish a path in the checkout from a temporary database.
+    export TMPDIR="$TMPDIR/test-tmp"
+    mkdir -p "$TMPDIR"
     export HOME="$TMPDIR"
+
+    # The fixture deliberately spawns an absolute utility with an empty env.
+    substituteInPlace tests/_agyArtifactFixture.ts \
+      --replace-fail "/usr/bin/mkfifo" "${coreutils}/bin/mkfifo"
+
+    # Flake sources have no .git. Snapshot every source file (including
+    # tracked, ignored files) before creating module links or build outputs.
+    git init -q --initial-branch=dev
+    git add --force -- .
+    git -c user.name="Nix tests" -c user.email="tests@example.invalid" commit -qm "Flake source"
 
     ln -s ${rootModules}/node_modules node_modules
     ln -s ${uiModules}/node_modules ui/node_modules
