@@ -44,13 +44,8 @@ stdenv.mkDerivation (finalAttrs: {
     substituteInPlace tests/_agyArtifactFixture.ts \
       --replace-fail "/usr/bin/mkfifo" "${coreutils}/bin/mkfifo"
 
-    # Flake sources have no .git. Release provenance therefore cannot prove
-    # a recorded unit SHA here. Keep the guard fail-closed in this source-only
-    # check instead of fabricating a Git history.
-    substituteInPlace .release/required-units.json       --replace-fail '"wp9": "86bf459088ee03f12c2702c0391deb1c27b93043"' '"wp9": null'
-
-    # Snapshot every source file (including tracked, ignored files) before
-    # creating module links or build outputs.
+    # Flake sources have no .git. Snapshot every source file (including
+    # tracked, ignored files) before creating module links or build outputs.
     git init -q --initial-branch=dev
     git add --force -- .
     git -c user.name="Nix tests" -c user.email="tests@example.invalid" commit -qm "Flake source"
