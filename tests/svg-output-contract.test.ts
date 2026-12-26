@@ -125,6 +125,21 @@ if (executionTestProcess(import.meta.url)) describe("SVG output contract", { con
     });
   });
 
+  it("allows projects without SVG author selection to omit the svg object", async () => {
+    await harness.run("classic", { upstream }, async (f) => {
+      const response = await f.post({ ...BASE, svgModel: "auto" });
+      const result = await response.json();
+      await f.waitSettled();
+      assert.equal(response.status, 200);
+      assert.equal(f.calls.length, 1);
+      const body = JSON.parse(f.calls[0]!.body);
+      assert.equal(body.output_format, "svg");
+      assert.ok(!("svg" in body));
+      const sidecar = JSON.parse(await readFile(join(f.generatedDir, result.filename + ".json"), "utf8"));
+      assert.equal(sidecar.animation.svgModel, undefined);
+    });
+  });
+
   it("sends an explicit svg.model and reasoning", async () => {
     await harness.run("classic", { upstream }, async (f) => {
       const response = await f.post({ ...BASE, svgModel: "custom-author", svgReasoningEffort: "low" });
@@ -160,6 +175,7 @@ if (executionTestProcess(import.meta.url)) describe("SVG output contract", { con
     ["a 2.5 model", { imageToolModel: "gpt-image-2.5-sunburst" }, "SVG_OUTPUT_UNSUPPORTED"],
     ["n=2", { n: 2 }, "SVG_COUNT_UNSUPPORTED"],
     ["reference images", { references: ["REF"] }, "SVG_EDIT_UNSUPPORTED"],
+    ["author effort with automatic selection", { svgModel: "auto", svgReasoningEffort: "low" }, "INVALID_SVG_REASONING_EFFORT"],
     ["a malformed svgModel", { svgModel: "bad model!" }, "INVALID_SVG_MODEL"],
     ["an unknown reasoning effort", { svgModel: "gpt-5.6-luna", svgReasoningEffort: "ultra" }, "INVALID_SVG_REASONING_EFFORT"],
     ["SVG options on a PNG", { format: "png", svgModel: "gpt-5.6-luna" }, "SVG_OPTIONS_WITHOUT_SVG"],

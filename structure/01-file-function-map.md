@@ -196,8 +196,8 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/chatgptLogin.ts` | 303 | Native ChatGPT login (OpenCodex port): browser PKCE on localhost:1455 and the deviceauth grant |
 | `lib/codexDetect.ts` | 160 | GPT OAuth session file detection (ima2 store first, then Codex CLI files) |
 | `lib/packageCli.ts` | 54 | Package-local dependency CLI resolution and Node invocation contract |
-| `lib/errorClassify.ts` | 110 | Upstream/OAuth error classifier for stable error codes, including provider validation errors |
-| `lib/generationErrors.ts` | 271 | Generation error normalization, retry classification, status mapping |
+| `lib/errorClassify.ts` | 111 | Upstream/OAuth error classifier for stable error codes, including provider validation errors |
+| `lib/generationErrors.ts` | 272 | Generation error normalization, retry classification, status mapping |
 | `lib/historyList.ts` | 238 | History reconstruction from generated assets, sidecars, embedded XMP metadata fallback, session-aware rows; media rows expose route, settings, billed and estimate |
 | `lib/videoContinuity.ts` | 193 | Video active-prompt guard, generated video sidecar lineage read/normalize/append, max-4 continuity retention, planner context formatting |
 | `lib/videoFrameExtract.ts` | 100 | Generated-dir-safe MP4 validation and ffmpeg frame extraction for video frame/analyze/continue workflows |
@@ -238,7 +238,7 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/oauthProxy/types.ts` | 10 | Shared GPT OAuth prompt/runtime types (re-exported from `index`) |
 | `lib/promptSafetyPolicy.ts` | 3 | `SAFETY_INTENT_POLICY` constant: 3-line intent policy injected by oauthProxy/prompts and the API-key Responses adapter |
 | `lib/responsesImageAdapter.ts` | 6 | Compatibility re-exports of the three OpenAI operations; existing agent/sprite imports remain valid |
-| `lib/responsesTransport.ts` | 364 | Responses endpoint/auth/readiness, redacted errors, abort/timeout and JSON/SSE parser boundary |
+| `lib/responsesTransport.ts` | 372 | Responses endpoint/auth/readiness, redacted errors, abort/timeout and JSON/SSE parser boundary |
 | `lib/oauthRateLimit.ts` | 215 | GPT OAuth per-minute rate-limit classifier (usage caps excluded first), jittered abortable backoff and one per-job retry budget (count, total wait, generation deadline) |
 | `lib/providers/adapters/openaiTypes.ts` | 34 | Original positional-operation reference/options types, unchanged optional fields |
 | `lib/providers/adapters/openaiOperations.ts` | 392 | Actual OpenAI generate/edit/multimode operation bodies and reference normalization |
@@ -298,7 +298,7 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/assetsStore.ts` | 544 | Generated asset indexing, lookup, and persistence helpers |
 | `lib/assetRef.ts` | 57 | Asset-id-first reference resolution with legacy filename fallback and `via` provenance for generate requests |
 | `lib/atomicWrite.ts` | 16 | Atomic file-write helper |
-| `lib/capabilities.ts` | 275 | Runtime provider and feature capability resolution |
+| `lib/capabilities.ts` | 281 | Runtime provider and feature capability resolution |
 | `lib/characterBindings.ts` | 112 | Character provider binding validation, refs preservation guard, and drift detection |
 | `lib/composerSnapshot.ts` | 34 | Composer state snapshot normalization |
 | `lib/configKeys.ts` | 92 | Runtime configuration key definitions and validation |
@@ -338,7 +338,7 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/responsesDoctor.ts` | 498 | Responses API diagnostics and provider health checks |
 | `lib/responsesErrors.ts` | 94 | Responses API error normalization helpers |
 | `lib/responsesFallback.ts` | 174 | Responses API fallback routing helpers |
-| `lib/responsesParse.ts` | 469 | Responses API output parsing and normalization |
+| `lib/responsesParse.ts` | 488 | Responses API output parsing and normalization |
 | `lib/diagnosticLabel.ts` | 53 | Dependency-free `safeDiagnosticLabel`: accepts short upstream code/type/param labels, redacts long values, sentences and credential shapes |
 | `lib/responsesTools.ts` | 55 | Responses API tool-call definitions and helpers |
 | `lib/routeHelpers.ts` | 57 | Shared Express route request/response helpers |

@@ -98,12 +98,15 @@ interface SseData {
   image?: string;
   result?: string;
   index?: number;
+  code?: string;
+  param?: string;
   response?: {
+    error?: SseItem["error"];
     usage?: Record<string, number>;
     output?: SseItem[];
     tool_usage?: { web_search?: { num_requests?: number } };
   };
-  error?: { code?: string };
+  error?: SseItem["error"];
 }
 
 interface ParseState {
@@ -339,6 +342,18 @@ function makeStreamError(message: string, code: string, eventCount: number, even
   return err;
 }
 
+function checkImageUserError(error: SseItem["error"], eventCount: number, eventType: string) {
+  if (error?.type !== "image_generation_user_error" && error?.code !== "image_generation_user_error") return;
+  const moderation = error.code === "moderation_blocked";
+  const message = moderation ? "OpenAI refused the image request for safety reasons."
+    : "OpenAI rejected the image request. Check the image settings, prompt and input images.";
+  throw Object.assign(makeStreamError(message, safeDiagnosticLabel(error.code) ?? "image_generation_user_error", eventCount, eventType), {
+    status: moderation ? 422 : 400, code: moderation ? "MODERATION_REFUSED" : "INVALID_REQUEST",
+    upstreamCode: safeDiagnosticLabel(error.code), upstreamType: safeDiagnosticLabel(error.type === "error" ? null : error.type),
+    upstreamParam: safeDiagnosticLabel(error.param),
+  });
+}
+
 async function appendFinalImageFromItem(
   state: ParseState,
   item: SseItem,
@@ -419,7 +434,9 @@ export async function parseStream(res: Response, {
         const wsNum = data.response?.tool_usage?.web_search?.num_requests;
         if (typeof wsNum === "number" && wsNum > state.webSearchCalls) state.webSearchCalls = wsNum;
       }
+      if (data.type === "response.failed") checkImageUserError(data.response?.error, state.eventCount, eventType);
       if (data.type === "error") {
+        checkImageUserError(data.error ?? data, state.eventCount, eventType);
         throw makeStreamError(
           "Responses stream returned an error",
           safeDiagnosticLabel(data.error?.code, "RESPONSES_STREAM_ERROR") || "RESPONSES_STREAM_ERROR",
@@ -447,7 +464,9 @@ export async function parseJson(res: Response, maxImages: number): Promise<Parse
   const json = await res.json() as {
     output?: SseItem[];
     usage?: Record<string, number>;
+    error?: SseItem["error"];
   };
+  checkImageUserError(json.error, 0, "json.error");
   const state = createState();
   state.usage = json.usage || null;
   for (const item of json.output || []) {

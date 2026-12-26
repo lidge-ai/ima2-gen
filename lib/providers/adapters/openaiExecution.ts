@@ -87,7 +87,7 @@ function prepareOpenaiClassic(
       }
     }
     throw normalizeGenerationFailure(lastErr as UpstreamErr | null | undefined, {
-      safetyMessage: "Content generation refused after retries",
+      safetyMessage: "Content generation refused for safety reasons.",
     });
   };
   return { execute: withPreparedOAuthBudget(ctx, request, async (signal) => {

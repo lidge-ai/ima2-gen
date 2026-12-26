@@ -97,8 +97,7 @@ export function resolveImageOutput(input: OutputInput): OutputResult {
 
 /**
  * SVG: the Image API renders a raster reference (quality/complexity apply), then an
- * authoring model writes the SVG. The required `svg.model` defaults to the configured
- * authoring model when the caller does not name one.
+ * authoring model writes the SVG. Projects without model selection must omit `svg`.
  */
 function resolveSvgOutput(input: OutputInput): OutputResult {
   if (input.provider !== "api" || !isImage26Model(input.imageToolModel)) {
@@ -123,6 +122,10 @@ function resolveSvgOutput(input: OutputInput): OutputResult {
   const effectiveModel = svgModel ?? config.apiProvider.defaultSvgModel;
   if (typeof effectiveModel !== "string" || !/^[A-Za-z0-9._:-]{1,64}$/.test(effectiveModel)) {
     return fail("INVALID_SVG_MODEL", "svgModel must be a model id");
+  }
+  if (effectiveModel === "auto") {
+    if (effort !== undefined) return fail("INVALID_SVG_REASONING_EFFORT", "SVG reasoning effort requires a named SVG author model");
+    return { output: { format: "svg", fields: {}, meta: {} } };
   }
   const effectiveEffort = effort === "minimal" && coerceReasoningEffortForModel(effectiveModel, "none") === "low"
     ? "low" : coerceReasoningEffortForModel(effectiveModel, effort as string | undefined);

@@ -1,3 +1,4 @@
+import { responsesImageGate } from "./imageFeatureGate.js";
 import { config } from "../config.js";
 import { createOAuthRequestDeadline, OAuthJobAbort, oauthAbortError, withOAuthAbort } from "./oauthJobDeadline.js";
 import { logEvent } from "./logger.js";
@@ -89,6 +90,9 @@ export function safeUpstreamClientMessage(upstream: UpstreamError | null | undef
   if (code === "AUTH_CHATGPT_EXPIRED") return "ChatGPT sign-in is missing or expired. Run `ima2 gpt login`.";
   if (code === "AUTH_API_KEY_INVALID") return "API key is invalid or unavailable.";
   if (code === "MODERATION_REFUSED") return "OpenAI refused the image request for safety reasons.";
+  if (upstream?.code === "image_generation_user_error" || upstream?.type === "image_generation_user_error") {
+    return "OpenAI rejected the image request. Check the image settings, prompt and input images.";
+  }
   if (code === "INVALID_REQUEST") {
     return upstream?.param
       ? `${rejecter} rejected the image request parameters.`
@@ -221,9 +225,13 @@ async function readResponses(res: Response, args: PostResponsesArgs, wait: Trans
     const upstream = parseOpenAIErrorBody(text);
     const rateLimit = provider === "api" ? {} : rateLimitFieldsOf(ctx, res, upstream, text);
     if (res.status >= 400 && res.status < 500 && upstream?.message) {
-      throw makeError(safeUpstreamClientMessage(upstream, res.status, provider === "api" ? null : oauthEndpointLabel(ctx)), {
+      const feature = provider === "api" ? responsesImageGate(res.status, upstream, args.payload) : null;
+      const message = feature
+        ? `OpenAI has not enabled ${feature} for this API key's organization or project.`
+        : safeUpstreamClientMessage(upstream, res.status, provider === "api" ? null : oauthEndpointLabel(ctx));
+      throw makeError(message, {
         status: res.status,
-        code: normalizedCode(upstream),
+        code: feature ? "IMAGE_FEATURE_NOT_ENABLED" : normalizedCode(upstream),
         upstreamBodyChars: text.length,
         upstreamCode: upstream.code,
         upstreamType: upstream.type,

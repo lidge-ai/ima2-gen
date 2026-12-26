@@ -67,6 +67,20 @@ if (executionTestProcess(import.meta.url)) describe("GIF output contract", { con
     });
   });
 
+  it("sends the four-frame Flare preview without streaming or SVG options", async () => {
+    await harness.run("classic", { upstream: () => json({ data: [{ b64_json: gif }] }) }, async (f) => {
+      const response = await f.post({ ...BASE, frameCount: 4, size: "256x256", complexity: "low" });
+      await f.waitSettled();
+      assert.equal(response.status, 200);
+      assert.equal(f.calls.length, 1);
+      const body = JSON.parse(f.calls[0]!.body);
+      assert.equal(body.size, "256x256");
+      assert.equal(body.frame_count, 4);
+      assert.equal(body.complexity, "low");
+      for (const field of ["svg", "stream", "partial_images", "output_compression"]) assert.ok(!(field in body));
+    });
+  });
+
   const rejected: Array<[string, Record<string, unknown>, string]> = [
     ["GPT OAuth", { provider: "oauth", imageToolModel: undefined }, "GIF_OUTPUT_UNSUPPORTED"],
     ["a 2.5 model", { imageToolModel: "gpt-image-2.5-flare" }, "GIF_OUTPUT_UNSUPPORTED"],

@@ -1,4 +1,5 @@
 import { config as runtimeConfigDefault } from "../config.js";
+import { GIF_FRAME_COUNT, GIF_FRAME_DURATION_MS } from "./imageOutputFormats.js";
 import { AGENT_ALLOWED_TOOLS } from "./agentTypes.js";
 import { AGENT_TOOL_MANIFEST } from "./agentToolManifest.js";
 import { buildCatalog, catalogSummary } from "./contracts/catalog.js";
@@ -116,6 +117,11 @@ export function buildIma2Capabilities({
       },
     },
     valid: {
+      imageOutput: {
+        provider: "api", models: [...API_IMAGE_26_MODELS], transport: "images",
+        svg: { transparent: true, maxImages: 1, references: false },
+        gif: { transparent: false, frameCount: { ...GIF_FRAME_COUNT }, frameDurationMs: { ...GIF_FRAME_DURATION_MS } },
+      },
       imageToolModels: {
         api: [...API_IMAGE_TOOL_MODELS],
         qualities: [...API_IMAGE_TOOL_QUALITIES],

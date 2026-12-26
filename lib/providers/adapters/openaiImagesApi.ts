@@ -1,11 +1,9 @@
 /**
  * API-key lane execution through the OpenAI Image API.
  *
- * Images 2.6 documents its model and new fields on /v1/images/*; its Responses
- * image_generation support is listed in the reference schema but unconfirmed, and one
- * public report shows the tool rejecting 2.6 + complexity. So 2.6 tool models use this
- * path by default; `apiProvider.imageTransport` (IMA2_API_IMAGE_TRANSPORT) can force
- * "responses" or send every explicit API image model here with "images".
+ * Both the Images API and the Responses tool schema list 2.6 and complexity.
+ * Explicit 2.6 models default to Images. GIF, SVG and markup stay on Images
+ * even when the caller selects Responses for ordinary requests.
  *
  * The prompt goes straight to the image model: the outer reasoning model and web search
  * only exist on the Responses path.

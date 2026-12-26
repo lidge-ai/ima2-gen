@@ -137,6 +137,7 @@ export function errorCodeFrom(err: UpstreamErr | null | undefined): string {
 
 export function isNonRetryableGenerationError(err: UpstreamErr | null | undefined) {
   const code = errorCodeFrom(err);
+  if (err?.upstreamType === "image_generation_user_error" || err?.upstreamCode === "image_generation_user_error") return true;
   if (SAFETY_CODES.has(code)) return false;
   const status = Number(err?.status);
   return code === "INVALID_REQUEST" || code === "OAUTH_IMAGE_TIMEOUT" || (Number.isFinite(status) && status >= 400 && status < 500);

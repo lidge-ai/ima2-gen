@@ -19,6 +19,7 @@ test("upstream validation errors map to invalid request", () => {
     classifyUpstreamError("Requested resolution is below the current minimum pixel budget."),
     "INVALID_REQUEST",
   );
+  assert.equal(classifyUpstreamErrorCode("image_generation_user_error"), "INVALID_REQUEST");
 });
 
 test("ChatGPT sign-in expired before api-key checks", () => {
