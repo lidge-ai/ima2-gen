@@ -40,7 +40,7 @@ stdenv.mkDerivation (finalAttrs: {
     mkdir -p "$TMPDIR"
     export HOME="$TMPDIR"
 
-    source nix/restore-test-history.sh
+    bash nix/restore-test-history.sh
 
     # The fixture deliberately spawns an absolute utility with an empty env.
     substituteInPlace tests/_agyArtifactFixture.ts \

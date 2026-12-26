@@ -4,6 +4,10 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 head=$(git rev-parse HEAD)
+if ! git diff --quiet "$head" --; then
+  echo "Commit tracked changes before checking HEAD" >&2
+  exit 1
+fi
 if [[ $(git rev-parse --is-shallow-repository) != false ]]; then
   echo "Nix tests need a full checkout for release ancestry" >&2
   exit 1

@@ -73,7 +73,13 @@ test("Nix prepares an indexed source snapshot and isolated test tools before emi
   assert.match(nix, /substituteInPlace tests\/_agyArtifactFixture\.ts\s+\\\s+--replace-fail "\/usr\/bin\/mkfifo" "\$\{coreutils\}\/bin\/mkfifo"/);
   assert.match(nix, /export TMPDIR="\$TMPDIR\/[^"]+"/);
   assert.doesNotMatch(nix, /required-units/);
-  assert.match(nix, /source nix\/restore-test-history\.sh[\s\S]*ln -s [^\n]*node_modules[\s\S]*npm test/);
+  assert.match(nix, /bash nix\/restore-test-history\.sh[\s\S]*substituteInPlace[\s\S]*ln -s [^\n]*node_modules[\s\S]*npm test/);
+  const check = readFileSync("nix/check.sh", "utf8");
+  const restore = readFileSync("nix/restore-test-history.sh", "utf8");
+  assert.doesNotMatch(check + restore, /required-units|git commit/);
+  assert.match(check, /git diff --quiet "\$head" --/);
+  assert.match(check, /git archive "\$head"[\s\S]*git rev-list "\$head" \| git pack-objects --stdout/);
+  assert.match(restore, /git index-pack --stdin[\s\S]*git write-tree.*git rev-parse .*\^\{tree\}/);
   const steps = parse(readFileSync(".github/workflows/nix.yml", "utf8")).jobs["flake-check"].steps;
   assert.equal(steps[0].with["fetch-depth"], 0);
   assert.equal(steps[0].with["persist-credentials"], false);
