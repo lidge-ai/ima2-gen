@@ -42,8 +42,9 @@ function makeDeps(overrides: { failSidecar?: boolean; capture?: Array<Record<str
   };
 }
 
-async function withApp(deps: ReturnType<typeof makeDeps>, run: (base: string) => Promise<void>) {
+async function withApp(deps: ReturnType<typeof makeDeps>, run: (base: string) => Promise<void>, manager = fakeManager, guard?: express.RequestHandler) {
   const app = express();
+  if (guard) app.use(guard);
   app.use(express.json());
   registerMcpMediaRoutes(app, {
     config: {
@@ -51,7 +52,7 @@ async function withApp(deps: ReturnType<typeof makeDeps>, run: (base: string) =>
       ids: { generatedHexBytes: 4 },
       mcp: { enabledProviders: ["runway"], tokenDir: dir, snapshotDir: dir },
     },
-    mcpConnectionManager: fakeManager,
+    mcpConnectionManager: manager,
   } as never, deps as never);
   const server = await new Promise<import("node:http").Server>((resolve) => { const v = app.listen(0, "127.0.0.1", () => resolve(v)); });
   try {
@@ -430,4 +431,41 @@ test("terminal MCP replay survives removal of temporary references without accep
     assert.equal((await post({ prompt: "" })).status, 400);
     assert.equal(uploads, 1);
   });
+});
+
+test("disconnected MCP replays only a matching, authenticated terminal request", async t => {
+  const { createLocalLanAccess } = await import("../lib/localLanAccess.js");
+  const { config } = await import("../config.js");
+  const token = "synthetic-replay-token";
+  const access = createLocalLanAccess({ config: { ...config, server: { ...config.server,
+    host: "0.0.0.0", lanToken: token } } } as import("../lib/runtimeContext.js").RuntimeContext);
+  t.after(() => access.dispose());
+  const capture: Record<string, unknown>[] = [];
+  let state = "connected";
+  await withApp(makeDeps({ capture }), async base => {
+    const requestId = "offline-replay";
+    const post = (extra = {}, credential = token) => fetch(base + "/api/mcp/generate", {
+      method: "POST", headers: { "content-type": "application/json", "x-ima2-token": credential },
+      body: JSON.stringify({ requestId, provider: "runway", kind: "image", prompt: "fox", ...extra }),
+    });
+    const done = waitForEvent(requestId, "done");
+    assert.equal((await post()).status, 202);
+    await done;
+    const online = await post();
+    assert.equal(online.status, 200);
+    const saved = await online.json();
+    assert.deepEqual(saved, { requestId, idempotentReplay: true, state: "terminal", code: null });
+    state = "disconnected";
+    assert.equal((await post({}, "wrong")).status, 401);
+    const fresh = await post({ requestId: "new-offline" });
+    assert.equal(fresh.status, 409);
+    assert.equal((await fresh.json()).error.code, "MCP_NOT_CONNECTED");
+    for (const extra of [{ prompt: "changed" }, { kind: "video" }, { provider: "higgsfield" }]) {
+      assert.equal((await post(extra)).status, 409);
+    }
+    const offline = await post();
+    assert.equal(offline.status, 200, JSON.stringify(await offline.clone().json()));
+    assert.deepEqual(await offline.json(), saved);
+    assert.equal(capture.length, 1);
+  }, { status: () => ({ provider: "runway", state }) }, access.guard);
 });

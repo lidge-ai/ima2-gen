@@ -92,6 +92,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/generate-route-validation-error.test.ts`
 - `tests/generated-static-privacy.test.ts`
 - `tests/generation-errors.test.ts`
+- `tests/generation-queue-routes.test.ts`
 - `tests/generation-queue-server.test.ts`
 - `tests/generation-queue.test.ts`
 - `tests/generation-request-log.test.ts`

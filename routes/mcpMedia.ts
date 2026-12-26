@@ -361,11 +361,6 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
       return res.status(400).json({ error: { code: "INVALID_MCP_PARAMETERS", message: "parameters must be a bounded scalar record" } });
     }
 
-    const manager = ctx.mcpConnectionManager;
-    if (!manager || manager.status(adapter.provider).state !== "connected") {
-      return res.status(409).json({ error: { code: "MCP_NOT_CONNECTED", message: `connect ${adapter.provider} first` } });
-    }
-
     // A matching terminal request was already validated on admission. Its
     // temporary files may have been released; never re-open them for a replay.
     const suppliedId = req.body?.requestId;
@@ -375,6 +370,12 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
         return res.status(200).json({ requestId: suppliedId, idempotentReplay: true, state: prior.state, code: prior.errorCode });
       }
     }
+
+    const manager = ctx.mcpConnectionManager;
+    if (!manager || manager.status(adapter.provider).state !== "connected") {
+      return res.status(409).json({ error: { code: "MCP_NOT_CONNECTED", message: `connect ${adapter.provider} first` } });
+    }
+
     // Mixed-chain start frame (060): local gallery image -> containment check ->
     // upload -> provider-hosted URL. Recorded as generic parent lineage.
     let parentFilename: string | null = null;

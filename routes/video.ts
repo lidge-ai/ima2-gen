@@ -1,6 +1,6 @@
 import { rateLimit } from "express-rate-limit";
 import { generationRatePolicy } from "../lib/jobs/generationRateLimit.js";
-import { startDelivery, beforeDispatch } from "../lib/generationQueue.js";
+import { startDelivery, beforeDispatch, ownsClaim } from "../lib/generationQueue.js";
 import { recoverable } from "../lib/jobs/recovery.js";
 import { mkdir, readFile, unlink, writeFile } from "fs/promises";
 import { join } from "path";
@@ -153,6 +153,13 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
     let finishCanceled = false;
     let owner: string | undefined;
     let jobOwned = false;
+    let onSettled: (() => void) | undefined;
+    const lostClaim = () => owner !== undefined && !ownsClaim(requestId, owner);
+    const terminal = (event: "done" | "error", data: Record<string, unknown>) => {
+      if (owner) onSettled = () => dualEmitVideo(res, requestId, event, data);
+      else if (asyncMode) res.status(finishHttpStatus).json(data);
+      else dualEmitVideo(res, requestId, event, data);
+    };
     const cancelController = new AbortController();
 
     if (!asyncMode) {
@@ -168,8 +175,7 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
       finishHttpStatus = httpStatus;
       finishErrorCode = code;
       const payload = { error, code, status: httpStatus, requestId, ...extra };
-      // #151 stage 2: terminal failure carries the canonical envelope.
-      publishJobEvent(requestId, "error", payload);
+      if (!asyncMode && code !== "REQUEST_ID_IN_USE") publishJobEvent(requestId, "error", payload);
       if (asyncMode && !res.headersSent) {
         return res.status(httpStatus).json(payload);
       }
@@ -447,6 +453,7 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
       startDelivery(requestId, owner);
       await mkdir(ctx.config.storage.generatedDir, { recursive: true });
 
+      if (lostClaim()) return;
       logEvent("video", "request", { requestId, mode, duration, resolution: resolutionCheck.resolution, aspectRatio: aspectCheck.aspectRatio });
       const startTime = Date.now();
 
@@ -465,6 +472,7 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
           requestId,
           ...(sourceB64 ? { references: [{ b64: sourceB64 }] } : {}),
           onQueue: (info: ComfyQueueInfo) => {
+            if (lostClaim()) return;
             dualEmitVideo(res, requestId, "progress", {
               requestId,
               progress: info.fraction ?? null,
@@ -506,12 +514,14 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
             comfyOrigin: comfyResult.origin,
           },
         };
+        if (lostClaim()) return;
         await saveGeneratedVideoArtifact(ctx, comfyFilename, comfyBuffer, comfyMeta);
+        if (lostClaim()) return;
         generateVideoThumbnail(join(ctx.config.storage.generatedDir, comfyFilename)).catch(() => {});
         invalidateHistoryIndex();
         finishMeta = { filename: comfyFilename };
         logEvent("comfy", "video:saved", { requestId, filename: comfyFilename, bytes: comfyBuffer.length, elapsedMs: Date.now() - startTime });
-        dualEmitVideo(res, requestId, "done", {
+        terminal("done", {
           requestId,
           filename: comfyFilename,
           url: `/generated/${encodeURIComponent(comfyFilename)}`,
@@ -528,6 +538,7 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
       }
 
       const onEvent = (ev: GrokVideoEvent) => {
+        if (lostClaim()) return;
         if (ev.phase === "submitted") {
           setJobPhase(requestId, "streaming");
           dualEmitVideo(res, requestId, "submitted", {
@@ -657,13 +668,15 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
           logEvent("video", "storyboard:trim-failed", { requestId, error: trimErrFields.message });
         }
       }
+      if (lostClaim()) return;
       await saveGeneratedVideoArtifact(ctx, filename, finalBuffer, meta);
+      if (lostClaim()) return;
       generateVideoThumbnail(join(ctx.config.storage.generatedDir, filename)).catch(() => {});
       invalidateHistoryIndex();
 
       finishMeta = { filename, xaiVideoRequestId: result.xaiVideoRequestId };
       logEvent("video", "saved", { requestId, filename, bytes: result.videoBuffer.length, elapsedMs: Date.now() - startTime });
-      dualEmitVideo(res, requestId, "done", {
+      terminal("done", {
         requestId,
         filename,
         url: `/generated/${encodeURIComponent(filename)}`,
@@ -686,16 +699,16 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
         finishCanceled = true;
         finishHttpStatus = canceled.status;
         finishErrorCode = canceled.code;
-        dualEmitVideo(res, requestId, "error", { error: canceled.message, code: canceled.code, status: canceled.status, requestId });
+        terminal("error", { error: canceled.message, code: canceled.code, status: canceled.status, requestId });
       } else {
         finishStatus = "error";
         finishHttpStatus = err.status || 500;
         finishErrorCode = err.code || "GROK_VIDEO_FAILED";
         logError("video", "error", err.raw, { requestId, code: finishErrorCode });
-        dualEmitVideo(res, requestId, "error", { error: err.message, code: finishErrorCode, status: finishHttpStatus, requestId, ...errorEnvelopeFields(err.raw) });
+        terminal("error", { error: err.message, code: finishErrorCode, status: finishHttpStatus, requestId, ...errorEnvelopeFields(err.raw) });
       }
     } finally {
-      if (jobOwned) finishJob(requestId, { owner, canceled: finishCanceled, status: finishStatus, httpStatus: finishHttpStatus, errorCode: finishErrorCode, meta: finishMeta });
+      if (jobOwned) finishJob(requestId, { owner, onSettled, canceled: finishCanceled, status: finishStatus, httpStatus: finishHttpStatus, errorCode: finishErrorCode, meta: finishMeta });
       if (!res.writableEnded) res.end();
     }
   }));

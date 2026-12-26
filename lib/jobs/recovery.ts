@@ -22,7 +22,7 @@ export function recoverable(app: Express, kind: string, handler: Handler) {
 function fail(row: Claim, code: string, status = 503) {
   const requestId = row.request_id;
   if (!ownsClaim(requestId, row.owner_id)) return;
-  finishJob(requestId, { owner: row.owner_id, status: "error", httpStatus: status, errorCode: code });
+  if (!finishJob(requestId, { owner: row.owner_id, status: "error", httpStatus: status, errorCode: code })) return;
   publishJobEvent(requestId, "error", { requestId, code, status,
     error: code === "GENERATION_OUTCOME_UNKNOWN"
       ? "Upstream completion is unknown. Inspect history before retrying."
