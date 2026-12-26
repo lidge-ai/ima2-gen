@@ -97,6 +97,9 @@ authoring model and its reasoning effort. The default model is `gpt-5.6-luna` (o
 with `IMA2_SVG_MODEL` or `--svg-model`); `--svg-effort` works with the default author model.
 The default was live-verified with a funded key (PR #425); `gpt-6-luna` was not verified.
 Supported efforts depend on the author model. GPT OAuth cannot produce SVGs.
+Use `--svg --bg transparent` to request a transparent canvas. ima2 checks the rendered
+SVG for transparency before saving the sanitized XML. If your project lacks SVG author
+selection, use `--svg-model auto` without `--svg-effort` to let OpenAI choose the author.
 
 ## Common flags
 
