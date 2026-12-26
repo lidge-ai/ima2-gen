@@ -17,7 +17,7 @@ describe("background preset picker exposes transparent", () => {
   });
 
   it("disables transparent on the Grok lane, which has no alpha parameter", () => {
-    assert.match(picker, /transparentAvailable = provider !== "grok" && provider !== "grok-api"/);
+    assert.match(picker, /transparentAvailable = !providerFacts\(provider\)\?\.xai/);
     assert.match(picker, /disabled = p\.value === "transparent" && !transparentAvailable/);
     assert.match(picker, /assetGen\.bgTransparentGptOnly/);
   });

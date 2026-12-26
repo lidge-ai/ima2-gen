@@ -72,7 +72,7 @@ Four launchers run the same `server.js`, and each marks its child so the adverti
 |---|---|---|
 | `ima2 serve` (terminal) | none → `foreground` | hops to the next free port when busy |
 | `ima2 start` | `IMA2_LAUNCHER=background` | pinned (`IMA2_STRICT_PORT=1`) |
-| login service (launchd / systemd) | `IMA2_SERVICE=1` → `service` | hops |
+| login service (launchd / systemd / Task Scheduler) | `IMA2_SERVICE=1` → `service` | hops |
 | desktop app | `IMA2_DESKTOP=1` → `desktop` | pinned |
 
 `ima2 start` and the desktop choose the boot id themselves (`IMA2_BOOT_ID`). `ima2 start` waits for a health
@@ -83,7 +83,7 @@ and checks the boot id with one health probe afterwards, logging a mismatch.
 answered; `absent-proven` means the advertised URL and every port from the configured one to
 +20 refused the connection; anything else is `unknown` and must not be read as absence. Service
 ownership comes from the live manager (`bin/lib/serviceManager.ts`): a server belongs to the login
-service only when launchd or systemd reports its pid; a manager that cannot be asked is `unknown`,
+service only when launchd, systemd or Task Scheduler reports its pid; a manager that cannot be asked is `unknown`,
 and destructive commands refuse it even with `--force`.
 
 At launch the desktop runs its bundled CLI (`bin/ima2.js status --runtime --json` with the app's port

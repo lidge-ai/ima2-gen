@@ -1,3 +1,4 @@
+import { providerFacts } from "../../generated/providers";
 import { editWithMarkup } from "./canvasMarkupEdit";
 import { complexityRequestField } from "../../lib/imageModels";
 import type { useCanvasAnnotations } from "../../hooks/useCanvasAnnotations";
@@ -301,7 +302,7 @@ export function useCanvasModeSession({
       let editImage = lastCleanDataUrlRef.current;
       // The NovelAI lane is text-to-image only and answers NAI_EDIT_UNSUPPORTED,
       // so fail here with an explanation rather than after a round trip.
-      if (provider === "nai") {
+      if (providerFacts(provider)?.novelControls) {
         showToast(t("toast.naiEditUnsupported"), true);
         return;
       }
@@ -340,7 +341,7 @@ export function useCanvasModeSession({
         provider,
         n: 1,
         model: imageModel,
-        ...(provider === "api" && imageToolModel ? { imageToolModel } : {}),
+        ...(providerFacts(provider)?.imageTools && imageToolModel ? { imageToolModel } : {}),
         ...complexityRequestField(provider, imageToolModel, complexity),
         reasoningEffort,
         mode: promptMode,

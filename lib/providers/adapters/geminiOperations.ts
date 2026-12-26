@@ -1,3 +1,4 @@
+import { getProvider } from "../registry.js";
 import { thrownFields, type CodedError } from "../../errInfo.js";
 import { geminiParams } from "../../geminiImageSizing.js";
 import { logEvent } from "../../logger.js";
@@ -26,7 +27,7 @@ const MODEL_ID_MAP: Record<string, string> = {
   "nano-banana-pro": "gemini-3-pro-image",
 };
 
-const GEMINI_TIMEOUT_MS = 120_000;
+const GEMINI_TIMEOUT_MS = getProvider("gemini-api").limits.timeoutMs;
 
 // Public v1beta ImageResponseFormat uses enums (ASPECT_RATIO_*/IMAGE_SIZE_*),
 // while Vertex imageConfig takes plain strings ("1:1"/"1K") — mixing them got

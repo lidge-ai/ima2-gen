@@ -21,6 +21,214 @@ export function isCoreProviderId(value: unknown): value is CoreProviderId {
   return typeof value === "string" && CORE_PROVIDER_ID_SET.has(value);
 }
 
+export const PROVIDER_FACTS = {
+  "oauth": {
+    "limits": {
+      "timeoutMs": 400000
+    },
+    "runtime": false,
+    "subscription": true,
+    "staticVideo": false,
+    "openai": true,
+    "imageTools": false,
+    "codexSession": true,
+    "xai": false,
+    "xaiKey": false,
+    "xaiSession": false,
+    "google": false,
+    "cli": false,
+    "googleApi": false,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": true
+  },
+  "api": {
+    "limits": {
+      "timeoutMs": 400000
+    },
+    "runtime": false,
+    "subscription": false,
+    "staticVideo": false,
+    "openai": true,
+    "imageTools": true,
+    "codexSession": false,
+    "xai": false,
+    "xaiKey": false,
+    "xaiSession": false,
+    "google": false,
+    "cli": false,
+    "googleApi": false,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": true
+  },
+  "grok": {
+    "limits": {
+      "timeoutMs": 300000
+    },
+    "runtime": false,
+    "subscription": true,
+    "staticVideo": true,
+    "openai": false,
+    "imageTools": false,
+    "codexSession": false,
+    "xai": true,
+    "xaiKey": false,
+    "xaiSession": true,
+    "google": false,
+    "cli": false,
+    "googleApi": false,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": false
+  },
+  "grok-api": {
+    "limits": {
+      "timeoutMs": 300000
+    },
+    "runtime": false,
+    "subscription": false,
+    "staticVideo": true,
+    "openai": false,
+    "imageTools": false,
+    "codexSession": false,
+    "xai": true,
+    "xaiKey": true,
+    "xaiSession": false,
+    "google": false,
+    "cli": false,
+    "googleApi": false,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": false
+  },
+  "agy": {
+    "limits": {
+      "timeoutMs": 360000
+    },
+    "runtime": false,
+    "subscription": true,
+    "staticVideo": false,
+    "openai": false,
+    "imageTools": false,
+    "codexSession": false,
+    "xai": false,
+    "xaiKey": false,
+    "xaiSession": false,
+    "google": true,
+    "cli": true,
+    "googleApi": false,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": false
+  },
+  "gemini-api": {
+    "limits": {
+      "timeoutMs": 120000
+    },
+    "runtime": false,
+    "subscription": false,
+    "staticVideo": false,
+    "openai": false,
+    "imageTools": false,
+    "codexSession": false,
+    "xai": false,
+    "xaiKey": false,
+    "xaiSession": false,
+    "google": true,
+    "cli": false,
+    "googleApi": true,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": false
+  },
+  "atlascloud": {
+    "limits": {
+      "timeoutMs": 180000
+    },
+    "runtime": false,
+    "subscription": false,
+    "staticVideo": false,
+    "openai": false,
+    "imageTools": false,
+    "codexSession": false,
+    "xai": false,
+    "xaiKey": false,
+    "xaiSession": false,
+    "google": false,
+    "cli": false,
+    "googleApi": false,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": false
+  },
+  "minimax": {
+    "limits": {
+      "timeoutMs": 120000,
+      "maxInputBytes": 52428800
+    },
+    "runtime": false,
+    "subscription": false,
+    "staticVideo": false,
+    "openai": false,
+    "imageTools": false,
+    "codexSession": false,
+    "xai": false,
+    "xaiKey": false,
+    "xaiSession": false,
+    "google": false,
+    "cli": false,
+    "googleApi": false,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": false
+  },
+  "nai": {
+    "limits": {
+      "timeoutMs": 180000,
+      "maxInputBytes": 52428800
+    },
+    "runtime": false,
+    "subscription": false,
+    "staticVideo": false,
+    "openai": false,
+    "imageTools": false,
+    "codexSession": false,
+    "xai": false,
+    "xaiKey": false,
+    "xaiSession": false,
+    "google": false,
+    "cli": false,
+    "googleApi": false,
+    "novelControls": true,
+    "singleOutput": true,
+    "customSizeDialog": false
+  },
+  "comfy": {
+    "limits": {
+      "timeoutMs": 1800000
+    },
+    "runtime": true,
+    "subscription": false,
+    "staticVideo": false,
+    "openai": false,
+    "imageTools": false,
+    "codexSession": false,
+    "xai": false,
+    "xaiKey": false,
+    "xaiSession": false,
+    "google": false,
+    "cli": false,
+    "googleApi": false,
+    "novelControls": false,
+    "singleOutput": false,
+    "customSizeDialog": true
+  }
+} as const;
+export function providerFacts(value: unknown) {
+  return isCoreProviderId(value) ? PROVIDER_FACTS[value] : undefined;
+}
+
 export const PROVIDER_MODELS = {
   "oauth": {
     "image": [

@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { complexityRequestField, imageOutputRequestFields } from "../lib/imageModels";
 import type {
   GenerateItem,
@@ -41,8 +42,8 @@ function selectedElementIds(state: AppState): string[] {
 }
 
 function toPresetProvider(provider: AppState["provider"]): PresetProvider {
-  if (provider === "grok" || provider === "grok-api") return "grok";
-  if (provider === "gemini-api") return "gemini";
+  if (providerFacts(provider)?.xai) return "grok";
+  if (providerFacts(provider)?.googleApi) return "gemini";
   return "gpt";
 }
 
@@ -113,7 +114,7 @@ export async function generateMultimodeImpl(
       provider: s.provider,
       maxImages: requested,
       model: coreImageRequestModel(s),
-      ...(s.provider === "api" && s.imageToolModel ? { imageToolModel: s.imageToolModel } : {}),
+      ...(providerFacts(s.provider)?.imageTools && s.imageToolModel ? { imageToolModel: s.imageToolModel } : {}),
       ...complexityRequestField(s.provider, s.imageToolModel, s.complexity),
       reasoningEffort: s.reasoningEffort,
       webSearchEnabled: s.webSearchEnabled,
@@ -322,9 +323,9 @@ export async function runGenerateImpl(
       // NovelAI's Opus free tier covers one image per request, and the server
       // fans this out into n separate upstream calls. Forcing 1 is the behavior
       // that makes hiding CountPicker honest instead of cosmetic.
-      n: s.provider === "nai" ? 1 : s.count,
+      n: providerFacts(s.provider)?.singleOutput ? 1 : s.count,
       model: coreImageRequestModel(s),
-      ...(s.provider === "api" && s.imageToolModel ? { imageToolModel: s.imageToolModel } : {}),
+      ...(providerFacts(s.provider)?.imageTools && s.imageToolModel ? { imageToolModel: s.imageToolModel } : {}),
       ...complexityRequestField(s.provider, s.imageToolModel, s.complexity),
       // After format and n on purpose: GIF/SVG override the still format, SVG forces one image.
       ...imageOutputRequestFields(s),

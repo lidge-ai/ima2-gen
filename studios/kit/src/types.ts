@@ -6,6 +6,8 @@
  * (lib/providers/media/contract.ts). This file adds what crosses HTTP on top:
  * catalog routes with key state, uploads, jobs, events, history and workflows.
  */
+import type { WorkflowRunBody, WorkflowShotsSpec } from "./workflowRun.ts";
+export type * from "./workflowRun.ts";
 import type {
   MediaInputRequirement,
   MediaInputRole,
@@ -245,6 +247,8 @@ export type JobError = MediaProviderError;
 export interface WorkflowStepState {
   id: string;
   label: string;
+  /** The label in other languages, by locale; see stepLabel. */
+  labels?: Readonly<Record<string, string>>;
   status: JobStatus;
   model?: string;
   provider?: string;
@@ -364,6 +368,8 @@ export interface WorkflowInputSpec {
   kind: MediaKind | "text";
   role?: MediaInputRole;
   required: boolean;
+  /** Required unless this other field (an input, or the cut list) is given; required is then false. */
+  requiredUnless?: string;
   /** Accept attribute for file inputs. */
   accept?: string;
   maxCount?: number;
@@ -442,23 +448,11 @@ export interface WorkflowDef {
   inputs: readonly WorkflowInputSpec[];
   params: readonly WorkflowParamSpec[];
   steps: readonly WorkflowStepSpec[];
+  /** Present when the workflow takes a cut list. */
+  shots?: WorkflowShotsSpec;
   preset?: WorkflowPreset;
   /** Text in other languages as the server sent it; see localizeWorkflow. */
   i18n?: Readonly<Record<string, WorkflowText>>;
-}
-
-export interface WorkflowRunBody {
-  inputs: Readonly<Record<string, readonly SubmitInput[] | string>>;
-  params?: Readonly<Record<string, string | number | boolean>>;
-  /** Per-step model and provider overrides, keyed by step id. */
-  steps?: Readonly<Record<string, { model?: string; provider?: string }>>;
-  clientRequestId?: string;
-}
-
-export interface WorkflowEstimate {
-  /** Per planned step: the model and route the server will actually use (its plan, not the defaults). */
-  steps: readonly { id: string; label?: string; model?: string; route?: string; slot?: string; estimate: CostEstimate }[];
-  total: CostEstimate;
 }
 
 /**

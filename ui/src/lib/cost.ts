@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import type { Quality } from "../types";
 import { geminiParams } from "../../../lib/geminiImageSizing.js";
 
@@ -81,6 +82,6 @@ export function estimateGeminiApiCost(size: string, model?: string | null): numb
 }
 
 export function estimateCost(quality: Quality, size: string, provider?: string, model?: string | null): number {
-  if (provider === "gemini-api") return estimateGeminiApiCost(size, model);
+  if (providerFacts(provider)?.googleApi) return estimateGeminiApiCost(size, model);
   return COST_MAP[quality]?.[size] ?? 0;
 }

@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { useAppStore } from "../store/useAppStore";
 import { estimateCost } from "../lib/cost";
 import { useI18n } from "../i18n";
@@ -12,10 +13,10 @@ export function CostEstimate() {
 
   const imageModel = useAppStore((s) => s.imageModel);
   const imageToolModel = useAppStore((s) => s.imageToolModel);
-  const free = provider === "oauth" || provider === "grok" || provider === "agy";
+  const free = providerFacts(provider)?.subscription;
   const cost = estimateCost(quality, size, provider, imageModel);
   const digits = provider === "gemini-api" && imageModel === "nano-banana-3" ? 4 : 3;
-  const label = provider === "api" && imageToolModel
+  const label = providerFacts(provider)?.imageTools && imageToolModel
     ? t("imageToolModel.costUnavailable")
     : free
     ? t("cost.free")

@@ -5,6 +5,7 @@ import { fail, redactSecrets } from "./errors.js";
 export interface JsonRequest {
   method?: "GET" | "POST" | "DELETE";
   url: string;
+  redirect?: RequestInit["redirect"];
   headers?: Readonly<Record<string, string>>;
   body?: unknown;
 }
@@ -24,6 +25,7 @@ export async function sendJson(ctx: MediaAdapterContext, prefix: string, req: Js
     headers["content-type"] = "application/json";
     init.body = JSON.stringify(req.body);
   }
+  if (req.redirect) init.redirect = req.redirect;
   if (ctx.signal) init.signal = ctx.signal;
   const res = await ctx.fetch(req.url, init);
   const text = await res.text();

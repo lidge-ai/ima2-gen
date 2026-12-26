@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { composerUsesMultimode } from "../lib/coreGenerationMode";
@@ -97,7 +98,7 @@ export function PromptComposer({ variant = "sidebar" }: PromptComposerProps) {
   const multimode = useAppStore(composerUsesMultimode);
   const multimodeMaxImages = useAppStore((s) => s.multimodeMaxImages);
   const isDirectMode = promptMode === "direct";
-  const isNai = provider === "nai";
+  const isNai = providerFacts(provider)?.novelControls;
   const beforePrompts = insertedPrompts.filter((item) => item.placement !== "after");
   const afterPrompts = insertedPrompts.filter((item) => item.placement === "after");
   const visualPromptIds = [...beforePrompts.map((item) => item.id), "__main_prompt__", ...afterPrompts.map((item) => item.id)];

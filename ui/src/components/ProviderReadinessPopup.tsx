@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { useI18n } from "../i18n";
 import { IMAGE_MODEL_OPTIONS } from "../lib/imageModels";
 import { useAppStore } from "../store/useAppStore";
@@ -38,14 +39,14 @@ export function ProviderReadinessPopup() {
   const comfyVideoWorkflow = useAppStore((s) => s.comfyVideoWorkflow);
   const availability = useProviderAvailability();
   const laneCatalog = useLaneCatalog();
-  const isGrok = provider === "grok";
+  const isGrok = providerFacts(provider)?.xaiSession;
   const imageModelOption = IMAGE_MODEL_OPTIONS.find((option) => option.value === imageModel);
   const modalRef = useModalFocus<HTMLDivElement>(open, close);
 
   if (!open) return null;
   const current = availability[provider];
   const comfyDisplay = deriveComfyDisplay(laneCatalog, { comfyWorkflow, comfyVideoWorkflow });
-  const isComfy = provider === "comfy" && !mcpProvider;
+  const isComfy = providerFacts(provider)?.runtime && !mcpProvider;
   const ready = isComfy ? comfyDisplay.selectedAvailable : current.ok;
 
   const goAccount = () => {

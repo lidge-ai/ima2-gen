@@ -1,3 +1,4 @@
+import { providerFacts } from "../../generated/providers";
 import { lazy, Suspense, useCallback, useState } from "react";
 import { useI18n } from "../../i18n";
 import { useAppStore } from "../../store/useAppStore";
@@ -52,7 +53,7 @@ export function AssetGenWorkspace() {
     document.getElementById("assetgen-prompt")?.focus();
   }, []);
 
-  const isGrok = provider === "grok" || provider === "grok-api";
+  const isGrok = providerFacts(provider)?.xai;
   const videoAllowed = isGrok;
   const effectiveKind = kind === "video" && !videoAllowed ? "image" : kind;
   const canGenerate = prompt.trim().length > 0;

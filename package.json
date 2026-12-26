@@ -72,6 +72,8 @@
   "files": [
     "bin/**/*.js",
     "lib/**/*.js",
+    "packages/provider-agy/index.js",
+    "packages/provider-agy/package.json",
     "routes/**/*.js",
     "skills/",
     "integrations/comfyui/ima2_gen_bridge/__init__.py",
@@ -101,9 +103,9 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@neplex/vectorizer": "0.1.0",
-    "@openai/codex": "0.169.0",
+    "@openai/codex": "0.179.0",
     "better-sqlite3": "^13.0.3",
     "dotenv": "^18.0.1",
     "electron-updater": "6.8.11",
@@ -113,11 +115,11 @@
     "sharp": "^0.35.3",
     "trash": "^10.1.1",
     "ulid": "^3.0.2",
-    "undici": "^6.29.1",
+    "undici": "^6.29.2",
     "zod": "4.6.7"
   },
   "overrides": {
-    "fast-uri": "3.1.7"
+    "fast-uri": "3.1.9"
   },
   "bundleDependencies": [
     "zod"
@@ -132,13 +134,13 @@
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.1",
-    "eslint": "10.15.0",
+    "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
-    "globals": "17.14.0",
-    "node-gyp": "13.1.0",
+    "globals": "17.15.0",
+    "node-gyp": "13.2.0",
     "tsx": "^4.23.12",
     "typescript": "^5.9.3",
-    "typescript-eslint": "8.72.2",
+    "typescript-eslint": "8.75.0",
     "yaml": "2.9.1"
   }
 }

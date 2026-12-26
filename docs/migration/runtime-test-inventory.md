@@ -185,6 +185,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/media-direct-google.test.ts`
 - `tests/media-direct-heygen.test.ts`
 - `tests/media-direct-ideogram.test.ts`
+- `tests/media-direct-imagineart.test.ts`
 - `tests/media-direct-kling-legacy.test.ts`
 - `tests/media-direct-kling.test.ts`
 - `tests/media-direct-l2-common.test.ts`
@@ -316,6 +317,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/server-code-preservation.test.ts`
 - `tests/service-command-contract.test.ts`
 - `tests/service-manager-parse.test.ts`
+- `tests/service-windows-stop.test.ts`
 - `tests/showcase-routes.test.ts`
 - `tests/size-nudge-contract.test.ts`
 - `tests/skill-video-claims-contract.test.ts`
@@ -448,6 +450,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/card-news-smoke.test.ts`
 - `tests/card-news-visible-text-language-contract.test.ts`
 - `tests/character-binding-ui-contract.test.ts`
+- `tests/ci-environment.test.ts`
 - `tests/ci-windows-candidate.test.ts`
 - `tests/cli-capabilities-contract.test.ts`
 - `tests/cli-character-contract.test.ts`

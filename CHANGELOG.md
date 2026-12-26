@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ima2 service` on Windows** — `ima2 service install` registers a per-user Task Scheduler logon task (`ima2-server`, no admin rights) that runs a hidden wscript launcher from `%LOCALAPPDATA%\ima2`. The launcher sets `IMA2_SERVICE`, `PATH` and `IMA2_CONFIG_DIR`, logs to `service.out.log` and `service.err.log` under the config dir's `logs`, and starts the server again 2 s after it exits. `status`, `status --runtime`, `stop --service`, `start`, `logs`, `repair`, `uninstall` and `ima2 update` treat the task as they treat launchd and systemd. Windows used to print manual Task Scheduler steps, so the server did not come back after a reboot or a crash.
+
 ## [3.26.2] - 2026-10-04
 
 ### Added

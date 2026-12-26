@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { Select } from "./controls/Select";
 import { API_IMAGE_TOOL_MODEL_OPTIONS, IMAGE_COMPLEXITY_VALUES, isImage26ToolModel } from "../lib/imageModels";
 import type { ImageComplexity, ImageToolModel } from "../types";
@@ -76,12 +77,12 @@ export function GenerationControlsPanel() {
   const mcpProvider = useAppStore((s) => s.mcpProvider ?? null);
   const { providers: mcpProviders } = useMcpProviders();
   const showMultimodeControls = uiMode === "classic";
-  const isGrok = provider === "grok" || provider === "grok-api";
-  const isAgyOnly = provider === "agy";
-  const isGeminiApi = provider === "gemini-api";
+  const isGrok = providerFacts(provider)?.xai;
+  const isAgyOnly = providerFacts(provider)?.cli;
+  const isGeminiApi = providerFacts(provider)?.googleApi;
   const isAnyGemini = isAgyOnly || isGeminiApi;
-  const isNai = provider === "nai";
-  const isComfy = provider === "comfy";
+  const isNai = providerFacts(provider)?.novelControls;
+  const isComfy = providerFacts(provider)?.runtime;
   // NovelAI always returns PNG and reads none of the GPT-shaped controls, so
   // format and moderation would be inert switches.
   const hideFormatControls = isGrok || isAnyGemini || isNai;
@@ -122,7 +123,7 @@ export function GenerationControlsPanel() {
     { value: "low" as const, label: t("quality.lowLabel"), sub: t("quality.lowSub") },
     { value: "medium" as const, label: t("quality.mediumLabel"), sub: t("quality.mediumSub") },
     { value: "high" as const, label: t("quality.highLabel"), sub: t("quality.highSub") },
-    ...(provider === "api" && imageToolModel ? [
+    ...(providerFacts(provider)?.imageTools && imageToolModel ? [
       { value: "xhigh" as const, label: t("quality.xhighLabel") },
       { value: "max" as const, label: t("quality.maxLabel") },
     ] : []),
@@ -184,10 +185,10 @@ export function GenerationControlsPanel() {
       {!mediaSelection && <ProviderStatusSelect mcpProviders={mcpProviders} />}
       <MediaModelPicker />
       {mediaSelection ? null : <>
-      {provider === "oauth" && <p className="provider-helper">{t("provider.oauthImageHint")}</p>}
+      {providerFacts(provider)?.codexSession && <p className="provider-helper">{t("provider.oauthImageHint")}</p>}
       <details className="provider-compat-details">
         <summary>{providerCompat.title}</summary>
-        <p>{provider === "oauth" ? t("provider.oauthCompatBody") : providerCompat.body}</p>
+        <p>{providerFacts(provider)?.codexSession ? t("provider.oauthCompatBody") : providerCompat.body}</p>
       </details>
       {isGrok && (
         <div className="option-group grok-mode-toggle">
@@ -329,7 +330,7 @@ export function GenerationControlsPanel() {
         </>
       ) : (
         <>
-        {provider === "api" && (
+        {providerFacts(provider)?.imageTools && (
           <div className="option-group">
             <div className="section-title">{t("imageToolModel.title")}</div>
             <Select<ImageToolModel | "">
@@ -341,7 +342,7 @@ export function GenerationControlsPanel() {
             />
           </div>
         )}
-        {provider === "api" && isImage26ToolModel(imageToolModel) && (
+        {providerFacts(provider)?.imageTools && isImage26ToolModel(imageToolModel) && (
           <div className="option-group">
             <div className="section-title">{t("imageToolModel.complexityTitle")}</div>
             <Select<ImageComplexity | "">

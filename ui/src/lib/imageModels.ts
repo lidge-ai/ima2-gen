@@ -1,5 +1,5 @@
 import type { ImageModel, OpenAIImageModel, GeminiImageModel, AtlasCloudImageModel, MinimaxImageModel, NaiImageModel, Provider, UnsupportedImageModel, VideoModel } from "../types";
-import { PROVIDER_MODELS } from "../generated/providers";
+import { providerFacts, isCoreProviderId, PROVIDER_MODELS } from "../generated/providers";
 import type { ImageComplexity, ImageOutputKind, ImageToolModel, Quality } from "../types";
 
 export const API_IMAGE_TOOL_MODEL_OPTIONS = [
@@ -26,11 +26,11 @@ export function isImage26ToolModel(value: unknown): boolean {
 
 /** The complexity request field, present only where the server will honor it. */
 export function complexityRequestField(provider: unknown, imageToolModel: unknown, complexity: ImageComplexity | null | undefined) {
-  return provider === "api" && complexity && isImage26ToolModel(imageToolModel) ? { complexity } : {};
+  return providerFacts(provider)?.imageTools && complexity && isImage26ToolModel(imageToolModel) ? { complexity } : {};
 }
 
 export function normalizeImageQuality(provider: unknown, imageToolModel: unknown, quality: Quality): Quality {
-  if ((quality === "xhigh" || quality === "max") && (provider !== "api" || !isImageToolModel(imageToolModel))) {
+  if ((quality === "xhigh" || quality === "max") && (!providerFacts(provider)?.imageTools || !isImageToolModel(imageToolModel))) {
     return "medium";
   }
   return quality;
@@ -53,7 +53,7 @@ export function imageOutputRequestFields(s: {
   provider: unknown; imageToolModel: unknown; imageOutputKind: ImageOutputKind;
   gifFrameCount: number | null; gifFrameDurationMs: number | null;
 }) {
-  if (s.provider !== "api" || !isImage26ToolModel(s.imageToolModel) || s.imageOutputKind === "still") return {};
+  if (!providerFacts(s.provider)?.imageTools || !isImage26ToolModel(s.imageToolModel) || s.imageOutputKind === "still") return {};
   if (s.imageOutputKind === "svg") return { format: "svg" as const, n: 1 };
   return {
     format: "gif" as const,
@@ -171,37 +171,19 @@ export function isNaiImageModel(value: unknown): boolean {
 }
 
 export function getImageModelOptionsForProvider(provider: Provider) {
-  if (provider === "grok" || provider === "grok-api") return GROK_IMAGE_MODEL_OPTIONS;
-  // The two Gemini lanes share catalog values, so the family list carries one
-  // row per lane ("nbp agy" vs "nbp api"). Returning it whole would list each
-  // value twice and label the stored model with whichever row sorts first —
-  // each lane gets its own hinted rows plus any lane-agnostic ones, matching
-  // the resolver pickers use for the stored value.
-  if (provider === "agy" || provider === "gemini-api") {
-    return GEMINI_IMAGE_MODEL_OPTIONS.filter(
-      (option) => !option.providerHint || option.providerHint === provider,
-    );
-  }
-  if (provider === "atlascloud") return ATLASCLOUD_IMAGE_MODEL_OPTIONS;
-  if (provider === "minimax") return MINIMAX_IMAGE_MODEL_OPTIONS;
-  if (provider === "nai") return NAI_IMAGE_MODEL_OPTIONS;
-  // Comfy has no static option rows: its models are workflows fetched from
-  // /api/models at runtime. Falling through to the OpenAI list would show
-  // gpt-6-luna under a ComfyUI selection and send a model the lane cannot
-  // execute.
-  if (provider === "comfy") return [];
-  if (provider === "api") return API_IMAGE_MODEL_OPTIONS;
-  return OAUTH_IMAGE_MODEL_OPTIONS;
+  const ids: readonly string[] = PROVIDER_MODELS[provider].image;
+  return IMAGE_MODEL_OPTIONS.filter(option => ids.includes(option.value)
+    && (!option.providerHint || option.providerHint === provider));
 }
 
 export function getImageModelShortLabel(value: string | null | undefined, provider?: string | null): string | null {
   if (!value) return null;
   if (GEMINI_MODEL_VALUES.has(value)) {
-    const suffix = provider === "gemini-api" ? "gemini-api" : provider === "agy" ? "agy" : provider || "agy";
+    const suffix = provider || "agy";
     return `${value} ${suffix}`;
   }
-  if (ATLASCLOUD_MODEL_VALUES.has(value)) return provider === "atlascloud" ? "gpt-image-2 atlas" : value;
-  if (MINIMAX_MODEL_VALUES.has(value)) return provider === "minimax" ? `${value} minimax` : value;
+  if (ATLASCLOUD_MODEL_VALUES.has(value)) return isCoreProviderId(provider) && (PROVIDER_MODELS[provider].image as readonly string[]).includes(value) ? "gpt-image-2 atlas" : value;
+  if (MINIMAX_MODEL_VALUES.has(value)) return isCoreProviderId(provider) && (PROVIDER_MODELS[provider].image as readonly string[]).includes(value) ? `${value} minimax` : value;
   if (NAI_MODEL_VALUES.has(value)) {
     return IMAGE_MODEL_OPTIONS.find((option) => option.value === value)?.shortLabel ?? value;
   }
@@ -316,12 +298,12 @@ export function resolveCoreModelValue(input: {
   comfyVideoWorkflow: string | null | undefined;
 }): string {
   const { provider, imageModel, videoModel, comfyWorkflow, comfyVideoWorkflow } = input;
-  if (provider === "comfy") {
+  if (providerFacts(provider)?.runtime) {
     return comfyVideoWorkflow ? `${COMFY_VIDEO_VALUE_PREFIX}${comfyVideoWorkflow}` : comfyWorkflow ?? "";
   }
   // Grok video rows are the only ones `video:` values are rendered for, because
   // selectVideoModel normalizes to a Grok id and would drag the provider along.
-  if (provider === "grok" || provider === "grok-api") {
+  if (providerFacts(provider)?.staticVideo) {
     return videoModel ? `${VIDEO_VALUE_PREFIX}${videoModel}` : imageModel;
   }
   return imageModel;

@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { AccountSettings } from "./AccountSettings";
@@ -221,7 +222,7 @@ export function SettingsWorkspace() {
                 <div className="settings-row__copy">
                   <h4>{t("settings.imageModel.title")}</h4>
                   <p>{t("settings.imageModel.body")}</p>
-                  {provider === "oauth" && <p className="settings-row__microcopy">{t("provider.oauthImageHint")}</p>}
+                  {providerFacts(provider)?.codexSession && <p className="settings-row__microcopy">{t("provider.oauthImageHint")}</p>}
                   <p className="settings-row__microcopy">
                     {t("settings.imageModel.unsupportedHelp")}
                   </p>
@@ -231,7 +232,7 @@ export function SettingsWorkspace() {
                 </div>
               </article>
               <PromptBuilderSettings />
-              {provider === "grok" ? (
+              {providerFacts(provider)?.xaiSession ? (
                 <>
                   <article className="settings-row">
                     <div className="settings-row__copy">
@@ -241,11 +242,11 @@ export function SettingsWorkspace() {
                   </article>
                   <GrokPlannerSelect />
                 </>
-              ) : provider === "agy" || provider === "gemini-api" ? (
+              ) : providerFacts(provider)?.google ? (
                 <article className="settings-row">
                   <div className="settings-row__copy">
-                    <h4>{provider === "gemini-api" ? t("provider.geminiApiCompatTitle") : t("provider.agyCompatTitle")}</h4>
-                    <p>{provider === "gemini-api" ? t("provider.geminiApiCompatBodyLong") : t("provider.agyCompatBodyLong")}</p>
+                    <h4>{providerFacts(provider)?.googleApi ? t("provider.geminiApiCompatTitle") : t("provider.agyCompatTitle")}</h4>
+                    <p>{providerFacts(provider)?.googleApi ? t("provider.geminiApiCompatBodyLong") : t("provider.agyCompatBodyLong")}</p>
                   </div>
                 </article>
               ) : (
