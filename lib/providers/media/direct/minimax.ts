@@ -4,6 +4,7 @@ import type {
 import {
   MediaAdapterError, categoryForStatus, contextSecrets, fail, mediaError, normalizeUnknownError, redactSecrets,
 } from './_l2/errors.js';
+import { parkSyncResult, takeSyncResult } from './l3-http.js';
 import { asRecord, asString, joinUrl, sendJson } from './_l2/http.js';
 import { urlOrDataUri, urlOutput } from './_l2/inputs.js';
 import { assertKnownOptions, assertParams, assertTask, findModel } from './_l2/validate.js';
@@ -105,6 +106,16 @@ const models: MediaModelSpec[] = [
     pricing: [price(.05, 'second', '768P to 2K output; input billed separately')],
     docsUrl: REGEN,
   },
+  ...[
+    'speech-2.8-hd', 'speech-2.8-turbo', 'speech-2.6-hd', 'speech-2.6-turbo',
+    'speech-02-hd', 'speech-02-turbo', 'speech-01-hd', 'speech-01-turbo',
+  ].map((id): MediaModelSpec => ({
+    id: `minimax/${id}`, upstreamId: id, vendor: 'minimax', label: id,
+    kind: 'audio', tasks: ['text-to-audio'],
+    params: { options: [{ name: 'voice_id', type: 'voice', required: true }] },
+    // Billable characters can differ from prompt length. Shared instances require a bounded quote.
+    pricing: [], docsUrl: 'https://platform.minimax.io/docs/api-reference/speech-t2a-http',
+  })),
 ];
 
 // The base follows config.ts and lib/minimaxImageAdapter.ts; ctx.baseUrl also accepts a /v1 proxy base.
@@ -215,8 +226,31 @@ function content(request: MediaSubmitRequest): Record<string, unknown>[] {
   }
   return items;
 }
+async function synthesizeSpeech(ctx: MediaAdapterContext, request: MediaSubmitRequest, model: MediaModelSpec) {
+  assertTask(PREFIX, model, request);
+  const text = request.prompt;
+  if (!text?.trim() || [...text].length >= 10_000) return invalid('Speech requires fewer than 10,000 characters of text');
+  if (request.inputs.length || request.durationSec !== undefined || request.audio !== undefined ||
+      request.aspectRatio !== undefined || request.resolution !== undefined || request.quality !== undefined ||
+      request.negativePrompt !== undefined || request.seed !== undefined || request.count !== undefined)
+    return invalid('Speech accepts only text and a voice');
+  const { voice_id: voiceId } = assertKnownOptions(PREFIX, request.vendorOptions, ['voice_id']);
+  if (typeof voiceId !== 'string' || !voiceId.trim()) return invalid('Speech requires a voice ID');
+  const result = await call(ctx, '/v1/t2a_v2', {
+    model: model.upstreamId, text, stream: false, output_format: 'hex',
+    voice_setting: { voice_id: voiceId }, audio_setting: { format: 'mp3' },
+  });
+  const data = asRecord(result.data);
+  const audio = data.audio;
+  if (data.status !== 2 || typeof audio !== 'string' || !audio.length || audio.length % 2 || /[^0-9a-f]/i.test(audio))
+    return fail(PREFIX, 'BAD_RESPONSE', 'upstream', 'Provider returned incomplete or invalid speech audio');
+  return parkSyncResult(PREFIX, { status: 'succeeded', outputs: [
+    { kind: 'audio', bytes: Buffer.from(audio, 'hex'), mimeType: 'audio/mpeg' },
+  ] });
+}
 async function submit(ctx: MediaAdapterContext, request: MediaSubmitRequest): Promise<MediaJobRef> {
   const model = findModel(PREFIX, models, request.model);
+  if (model.kind === 'audio') return synthesizeSpeech(ctx, request, model);
   const version = model.id.includes('hailuo-2.3') ? 'v1' : 'v2';
   validate(request, model, version);
   checkInputs(request, version);
@@ -247,6 +281,7 @@ async function submit(ctx: MediaAdapterContext, request: MediaSubmitRequest): Pr
   return { providerJobId: id, resume: { version } };
 }
 async function poll(ctx: MediaAdapterContext, job: MediaJobRef) {
+  if (job.resume?.sync === '1' && job.providerJobId.startsWith('minimax-sync-')) return takeSyncResult(PREFIX, job);
   const version = job.resume?.version;
   if (version !== 'v1' && version !== 'v2')
     return fail(PREFIX, 'INVALID_JOB', 'invalid-request', 'Missing job version');
@@ -279,7 +314,7 @@ async function poll(ctx: MediaAdapterContext, job: MediaJobRef) {
 }
 export const adapter: MediaProviderAdapter = {
   id: 'minimax',
-  label: 'MiniMax Video',
+  label: 'MiniMax',
   route: 'direct',
   errorPrefix: PREFIX,
   inputTransport: 'inline',
@@ -291,6 +326,15 @@ export const adapter: MediaProviderAdapter = {
     extraFields: [{ name: 'region', envVar: 'IMA2_MINIMAX_REGION', secret: false, required: false }],
   },
   listModels: () => models,
+  async listVoices(ctx) {
+    const { system_voice: voices } = await call(ctx, '/v1/get_voice', { voice_type: 'system' });
+    if (!Array.isArray(voices)) return fail(PREFIX, 'BAD_RESPONSE', 'upstream', 'Provider omitted the system voice list');
+    return voices.flatMap((entry: unknown) => {
+      const { voice_id: id, voice_name: name } = asRecord(entry);
+      if (typeof id !== 'string' || !id.trim()) return [];
+      return [{ id, name: typeof name === 'string' && name.trim() ? name : id }];
+    });
+  },
   async validateKey(ctx) {
     try {
       await call(ctx, '/v1/files/list');
