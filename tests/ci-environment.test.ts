@@ -72,5 +72,10 @@ test("Nix prepares an indexed source snapshot and isolated test tools before emi
   for (const tool of ["nodejs", "git", "python3"]) assert.ok(inputs?.includes(tool), tool);
   assert.match(nix, /substituteInPlace tests\/_agyArtifactFixture\.ts\s+\\\s+--replace-fail "\/usr\/bin\/mkfifo" "\$\{coreutils\}\/bin\/mkfifo"/);
   assert.match(nix, /export TMPDIR="\$TMPDIR\/[^"]+"/);
-  assert.match(nix, /git init[\s\S]*git add --force -- \.[\s\S]*git .*commit[\s\S]*ln -s [^\n]*node_modules[\s\S]*npm test/);
+  assert.doesNotMatch(nix, /required-units/);
+  assert.match(nix, /source nix\/restore-test-history\.sh[\s\S]*ln -s [^\n]*node_modules[\s\S]*npm test/);
+  const steps = parse(readFileSync(".github/workflows/nix.yml", "utf8")).jobs["flake-check"].steps;
+  assert.equal(steps[0].with["fetch-depth"], 0);
+  assert.equal(steps[0].with["persist-credentials"], false);
+  assert.ok(steps.some((step) => step.run === "bash nix/check.sh" && !step.if && !step["continue-on-error"]));
 });

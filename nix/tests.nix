@@ -1,5 +1,5 @@
 # The test suite as its own derivation, attached to the package as
-# `passthru.tests` (build with `nix build .#ima2-gen.tests`) and surfaced as a
+# `passthru.tests` (use `bash nix/check.sh` for Git history) and surfaced as a
 # flake check. Kept separate from the runnable package so it never slows down
 # `nix build .#ima2-gen` / `nix run`.
 #
@@ -40,20 +40,11 @@ stdenv.mkDerivation (finalAttrs: {
     mkdir -p "$TMPDIR"
     export HOME="$TMPDIR"
 
+    source nix/restore-test-history.sh
+
     # The fixture deliberately spawns an absolute utility with an empty env.
     substituteInPlace tests/_agyArtifactFixture.ts \
       --replace-fail "/usr/bin/mkfifo" "${coreutils}/bin/mkfifo"
-
-    # Flake sources have no .git. Release provenance cannot prove a recorded
-    # unit SHA here, so keep that guard fail-closed instead of fabricating
-    # ancestry with a synthetic commit.
-    substituteInPlace .release/required-units.json       --replace-fail '"wp9": "86bf459088ee03f12c2702c0391deb1c27b93043"' '"wp9": null'
-
-    # Snapshot every source file (including tracked, ignored files) before
-    # creating module links or build outputs.
-    git init -q --initial-branch=dev
-    git add --force -- .
-    git -c user.name="Nix tests" -c user.email="tests@example.invalid" commit -qm "Flake source"
 
     ln -s ${rootModules}/node_modules node_modules
     ln -s ${uiModules}/node_modules ui/node_modules
