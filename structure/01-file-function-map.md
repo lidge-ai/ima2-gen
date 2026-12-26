@@ -303,8 +303,9 @@ scope/revision/identity reconciliation shared by polling and reload actions.
 | `lib/composerSnapshot.ts` | 34 | Composer state snapshot normalization |
 | `lib/configKeys.ts` | 92 | Runtime configuration key definitions and validation |
 | `lib/elementCompiler.ts` | 200 | Structured element prompt compilation and validation |
+| `lib/geminiImageSizing.ts` | 74 | Gemini model dimensions, saved presets and custom size mapping for UI, output estimates and transport |
 | `lib/geminiApiImageAdapter.ts` | 2 | Compatibility reexport of Gemini native operation/result |
-| `lib/providers/adapters/geminiOperations.ts` | 279 | Actual public/Vertex image payload, auth selection and unchanged native response/error handling |
+| `lib/providers/adapters/geminiOperations.ts` | 258 | Actual public/Vertex image payload, auth selection and unchanged native response/error handling |
 | `lib/generationCancel.ts` | 29 | Shared generation cancellation helpers |
 | `lib/generationInputValidation.ts` | 46 | Shared generation request input validation |
 | `lib/grokImageCore.ts` | 188 | Shared Grok image request and response handling |
@@ -412,7 +413,7 @@ Backed by `routes/agent.ts`; no CLI wrapper. Session/turn/queue persistence and 
 | Size helpers | `ui/src/lib/size.ts` | 281 | Preset/custom size validation, max-edge clamps |
 | Image helpers | `ui/src/lib/image.ts` | 43 | Browser image utilities |
 | Compression | `ui/src/lib/compress.ts` | 159 | Browser-side image compression for references and uploads |
-| Cost | `ui/src/lib/cost.ts` | 96 | Quality/size cost estimation |
+| Cost | `ui/src/lib/cost.ts` | 87 | Quality/size cost estimation |
 | Error codes | `ui/src/lib/errorCodes.ts` | 312 | Stable error code → translation key mapping |
 | Error handler | `ui/src/lib/errorHandler.ts` | 31 | Routes errors to toast or persistent `ErrorCard` |
 | Image models | `ui/src/lib/imageModels.ts` | 329 | UI-side image model labels and `resolveCoreModelValue` lane gating |

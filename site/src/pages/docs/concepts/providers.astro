@@ -25,7 +25,7 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'en', slug);
     <li><code>provider: "api"</code> — calls the OpenAI Responses API with the hosted <code>image_generation</code> tool. Requires <code>OPENAI_API_KEY</code>.</li>
     <li><code>provider: "grok"</code> — calls <code>api.x.ai</code> directly with the xAI OAuth session in <code>~/.progrok/auth.json</code>, runs mandatory xAI Web Search and a planner pass (default <code>grok-4.3</code>, configurable in settings or via <code>--planner-model</code>), then calls xAI Images API. Grok 4.5 and 4.6 are selectable.</li>
     <li><code>provider: "grok-api"</code> — same xAI pipeline as <code>grok</code> but uses a direct <code>XAI_API_KEY</code> instead of the OAuth session.</li>
-    <li><code>provider: "gemini-api"</code> — calls the Google Gemini image API directly. Supports two models (<code>nano-banana-2</code> and <code>nano-banana-pro</code>), aspect ratio and resolution controls, and two auth modes: a <code>GEMINI_API_KEY</code> or a Vertex AI service-account JSON (<code>VERTEX_SERVICE_ACCOUNT_JSON</code>). When both are configured, Vertex AI takes priority unless overridden by the last-saved auth mode. Cost varies by model and resolution (see Gemini API section below).</li>
+    <li><code>provider: "gemini-api"</code> — calls the Google Gemini image API directly. Supports three models (<code>nano-banana-2</code>, <code>nano-banana-3</code>, and <code>nano-banana-pro</code>), aspect ratio and resolution controls, and two auth modes: a <code>GEMINI_API_KEY</code> or a Vertex AI service-account JSON (<code>VERTEX_SERVICE_ACCOUNT_JSON</code>). When both are configured, Vertex AI takes priority unless overridden by the last-saved auth mode. Cost varies by model and resolution (see Gemini API section below).</li>
     <li><code>provider: "agy"</code> — spawns the Antigravity CLI (<code>agy -p</code>) to generate via Google Gemini (<code>nano-banana-2</code>). Fixed 1024×1024 JPEG output, max 3 refs. Free (no token cost).</li>
     <li><code>provider: "atlascloud"</code> — calls AtlasCloud with <code>ATLASCLOUD_API_KEY</code> for GPT Image 2 generation and edit, with up to 10 references.</li>
     <li><code>provider: "minimax"</code> — calls MiniMax with <code>MINIMAX_API_KEY</code> for <code>image-01</code> and <code>image-01-live</code>, with one reference.</li>
@@ -80,6 +80,7 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'en', slug);
       <tr><td><code>grok-imagine-video</code></td><td>Base model for Ref2V, edit, and extension compatibility paths.</td></tr>
       <tr><td><code>grok-imagine-video-1.5</code></td><td>Default Grok video model for prompt-only T2V and single-image/frame I2V, including 1080p when supported.</td></tr>
       <tr><td><code>nano-banana-2</code></td><td>Gemini Flash image model (maps to <code>gemini-3.1-flash-image</code>). Used by both <code>gemini-api</code> and <code>agy</code> providers.</td></tr>
+      <tr><td><code>nano-banana-3</code></td><td>Gemini API image model (maps to <code>gemini-nano-banana-3</code>).</td></tr>
       <tr><td><code>nano-banana-pro</code></td><td>Gemini Pro image model (maps to <code>gemini-3-pro-image</code>). Available on the <code>gemini-api</code> provider only.</td></tr>
     </tbody>
   </table>
@@ -97,10 +98,11 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'en', slug);
   <h2>Gemini API provider</h2>
   <p>
     The <code>gemini-api</code> provider calls Google's image generation API directly without the
-    Antigravity CLI. It supports two models selectable in the UI or via <code>--model</code>:
+    Antigravity CLI. It supports three models selectable in the UI or via <code>--model</code>:
   </p>
   <ul>
-    <li><code>nano-banana-2</code> (default) — Gemini Flash; faster, lower cost.</li>
+    <li><code>nano-banana-2</code> — Gemini Flash.</li>
+    <li><code>nano-banana-3</code> — 1K, 2K and 4K. The media route also supports 8K.</li>
     <li><code>nano-banana-pro</code> — Gemini Pro; higher quality, higher cost.</li>
   </ul>
   <p>
@@ -113,11 +115,10 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'en', slug);
   </p>
   <p>
     <strong>Aspect ratio and resolution.</strong> The direct API path exposes 10 aspect ratios
-    (1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9) and 4 resolution tiers
-    (512px, 1K, 2K, 4K). Selections are mapped to exact pixel dimensions and passed as
+    (1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9) and model-specific resolution tiers
+    (1K, 2K, 4K and 512px on Flash). Selections are mapped to exact pixel dimensions and passed as
     <code>aspect_ratio</code> and <code>image_size</code> protobuf enum values.
-    <strong>The Vertex AI path ignores these controls</strong> — the Vertex endpoint does not accept
-    the <code>response_format</code> field, so output defaults to 1K / 1:1 regardless.
+    Vertex AI receives the same selections in <code>generationConfig.imageConfig</code>.
   </p>
   <p>
     <strong>Per-image cost estimates</strong> (based on output token counts × official rates):
@@ -126,6 +127,7 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'en', slug);
     <thead><tr><th>Model</th><th>512px</th><th>1K</th><th>2K</th><th>4K</th></tr></thead>
     <tbody>
       <tr><td><code>nano-banana-2</code> (Flash 3.1, $60/1M tok)</td><td>$0.045</td><td>$0.067</td><td>$0.101</td><td>$0.151</td></tr>
+      <tr><td><code>nano-banana-3</code></td><td>—</td><td>$0.0336</td><td>$0.0504</td><td>$0.113</td></tr>
       <tr><td><code>nano-banana-pro</code> (Pro 3, $120/1M tok)</td><td>$0.134</td><td>$0.134</td><td>$0.134</td><td>$0.240</td></tr>
     </tbody>
   </table>

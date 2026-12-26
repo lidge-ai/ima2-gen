@@ -26,7 +26,7 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'ko', slug);
     <li><code>provider: "grok"</code> — <code>~/.progrok/auth.json</code>의 xAI OAuth 세션으로 <code>api.x.ai</code>를 직접 호출합니다. 필수 xAI Web Search와 planner pass(기본 <code>grok-4.3</code>, 설정 또는 <code>--planner-model</code>로 변경)를 거친 뒤 xAI Images API를 호출합니다. Grok 4.5·4.6도 고를 수 있습니다.</li>
     <li><code>provider: "grok-api"</code> — <code>grok</code>과 같은 xAI pipeline을 직접 <code>XAI_API_KEY</code>로 실행합니다.</li>
     <li><code>provider: "agy"</code> — Antigravity CLI(<code>agy -p</code>)를 통해 Google Gemini(<code>nano-banana-2</code>)로 이미지를 생성합니다. 고정 1024×1024 JPEG 출력, 최대 3장 참조.</li>
-    <li><code>provider: "gemini-api"</code> — Google Generative Language API 또는 Vertex AI를 직접 호출합니다. 모델 <code>nano-banana-2</code>(Gemini 3.1 Flash Image)와 <code>nano-banana-pro</code>(Gemini 3 Pro Image) 지원. 가변 화면비와 해상도(512px–4K) 지원. <code>GEMINI_API_KEY</code> 또는 Vertex AI 서비스 계정 JSON이 필요합니다.</li>
+    <li><code>provider: "gemini-api"</code> — Google Generative Language API 또는 Vertex AI를 직접 호출합니다. 모델 <code>nano-banana-2</code>(Gemini 3.1 Flash Image), <code>nano-banana-3</code>, <code>nano-banana-pro</code>(Gemini 3 Pro Image) 지원. 가변 화면비와 모델별 해상도 지원. <code>GEMINI_API_KEY</code> 또는 Vertex AI 서비스 계정 JSON이 필요합니다.</li>
     <li><code>provider: "atlascloud"</code> — <code>ATLASCLOUD_API_KEY</code>로 AtlasCloud GPT Image 2 생성·편집을 호출하며 참조는 최대 10장입니다.</li>
     <li><code>provider: "minimax"</code> — <code>MINIMAX_API_KEY</code>로 MiniMax <code>image-01</code>과 <code>image-01-live</code>를 호출하며 참조는 1장입니다.</li>
     <li><code>provider: "nai"</code> — 저장된 토큰으로 NovelAI를 호출합니다. 텍스트 생성 전용이며 <code>negativePrompt</code>와 고유 샘플링 옵션을 제공합니다. 레퍼런스와 편집 요청은 다른 동작으로 바꾸지 않고 오류로 끝냅니다.</li>
@@ -45,7 +45,7 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'ko', slug);
       <tr><td><code>grok</code></td><td><code>api.x.ai</code>로 가는 xAI OAuth 경로 강제. 최초 1회 <code>ima2 grok login</code> 또는 웹 UI 로그인으로 device code 인증을 진행합니다.</td></tr>
       <tr><td><code>grok-api</code></td><td>OAuth 세션 대신 xAI API key를 직접 사용. <code>grok</code>과 동일한 파이프라인(Web Search → planner → 이미지 생성). 웹 UI key 관리 또는 <code>XAI_API_KEY</code> env var 필요. 비디오 생성도 지원.</td></tr>
       <tr><td><code>agy</code></td><td>Antigravity CLI로 Gemini 이미지 생성. <code>agy</code> 바이너리 필요. 1024×1024 고정, JPEG, 최대 3장 참조, 품질/크기/마스크 미지원.</td></tr>
-      <tr><td><code>gemini-api</code></td><td>Google Generative Language API 또는 Vertex AI 직접 호출. 모델 <code>nano-banana-2</code>/<code>nano-banana-pro</code>. 가변 화면비·해상도 지원. API key 또는 Vertex 서비스 계정 JSON 필요.</td></tr>
+      <tr><td><code>gemini-api</code></td><td>Google Generative Language API 또는 Vertex AI 직접 호출. 모델 <code>nano-banana-2</code>/<code>nano-banana-3</code>/<code>nano-banana-pro</code>. 가변 화면비·해상도 지원. API key 또는 Vertex 서비스 계정 JSON 필요.</td></tr>
       <tr><td><code>atlascloud</code></td><td>AtlasCloud API 직접 호출. <code>ATLASCLOUD_API_KEY</code> 필요.</td></tr>
       <tr><td><code>minimax</code></td><td>MiniMax API 직접 호출. <code>MINIMAX_API_KEY</code> 필요.</td></tr>
       <tr><td><code>nai</code></td><td>NovelAI 텍스트 생성 전용 레인. <code>NOVELAI_API_KEY</code>가 필요하며 레퍼런스와 편집은 지원하지 않습니다.</td></tr>
@@ -80,6 +80,7 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'ko', slug);
       <tr><td><code>grok-imagine-video</code></td><td>Ref2V·edit·extension 호환 경로용 모델.</td></tr>
       <tr><td><code>grok-imagine-video-1.5</code></td><td>기본 Grok 비디오 모델. 프롬프트 전용 T2V, 단일 이미지/프레임 I2V와 지원 시 1080p에 사용합니다.</td></tr>
       <tr><td><code>nano-banana-2</code></td><td>Gemini 이미지 모델(Flash). <code>agy</code> 경로는 1024×1024 고정. <code>gemini-api</code> 경로는 512px–4K·가변 화면비 지원.</td></tr>
+      <tr><td><code>nano-banana-3</code></td><td>Gemini API에서 1K, 2K, 4K를 지원합니다. 미디어 경로에서는 8K도 선택할 수 있습니다.</td></tr>
       <tr><td><code>nano-banana-pro</code></td><td>Gemini Pro 이미지 모델. <code>gemini-api</code> 전용. 1K–4K 해상도, 10개 화면비 지원.</td></tr>
     </tbody>
   </table>
@@ -144,12 +145,12 @@ const d = (slug: string) => docsPath(import.meta.env.BASE_URL, 'ko', slug);
     <code>provider: "gemini-api"</code>는 Google Generative Language API 또는 Vertex AI를 직접 호출합니다.
   </p>
   <ul>
-    <li><strong>모델</strong>: <code>nano-banana-2</code>(Gemini 3.1 Flash Image) 또는 <code>nano-banana-pro</code>(Gemini 3 Pro Image). UI의 2열 모델 선택기로 전환합니다.</li>
+    <li><strong>모델</strong>: <code>nano-banana-2</code>(Gemini 3.1 Flash Image), <code>nano-banana-3</code>, <code>nano-banana-pro</code>(Gemini 3 Pro Image). UI의 모델 선택기로 전환합니다.</li>
     <li><strong>화면비</strong>: 1:1·2:3·3:2·3:4·4:3·4:5·5:4·9:16·16:9·21:9 — 10개 버튼.</li>
     <li><strong>해상도(imageSize)</strong>: 512px·1K·2K·4K — 화면비와 조합해 정확한 픽셀 크기로 매핑됩니다.</li>
-    <li><strong>비용 예상</strong>: Flash(<code>nano-banana-2</code>): 512px=$0.045, 1K=$0.067, 2K=$0.101, 4K=$0.151. Pro(<code>nano-banana-pro</code>): 1K/2K=$0.134, 4K=$0.240 (이미지당).</li>
+    <li><strong>비용 예상</strong>: Flash(<code>nano-banana-2</code>): 512px=$0.045, 1K=$0.067, 2K=$0.101, 4K=$0.151. Nano Banana 3: 1K=$0.0336, 2K=$0.0504, 4K=$0.113. Pro(<code>nano-banana-pro</code>): 1K/2K=$0.134, 4K=$0.240 (이미지당).</li>
     <li><strong>인증</strong>: API key(<code>GEMINI_API_KEY</code> 또는 웹 UI) 또는 Vertex AI 서비스 계정 JSON. 둘 다 설정된 경우 <strong>Vertex AI가 우선</strong>합니다. 인증 모드는 마지막으로 저장한 설정이 영속됩니다.</li>
-    <li><strong>Vertex AI 제한</strong>: Vertex 경로(<code>aiplatform.googleapis.com</code>)는 <code>response_format</code> 필드를 지원하지 않아 화면비·해상도 요청이 무시됩니다 — 출력은 기본 1K/1:1로 고정됩니다. 직접 API 경로는 화면비·해상도를 모두 반영합니다.</li>
+    <li>Vertex AI에는 선택한 화면비와 해상도를 <code>generationConfig.imageConfig</code>로 전달합니다.</li>
   </ul>
 
   <h2>API 프로바이더 기본값</h2>

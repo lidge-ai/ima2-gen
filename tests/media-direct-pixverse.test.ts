@@ -301,3 +301,33 @@ test("V7 and V6 Max enforce per-model generation limits before upload", async ()
   assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), { model: "v7", duration: 3, quality: "480p", img_id: 1 });
   assert.equal(adapter.listModels().find((m) => m.id === model)?.pricing[3]?.usd, 60 / 225);
 });
+
+for (const sound of [{}, { audio: false }, { audio: true }]) {
+  test("V7 quotes and reserves the 720p rate for " + JSON.stringify(sound), async () => {
+    const { quoteFor } = await import("../lib/providers/media/priceQuote.ts");
+    const { estimateMediaUsd } = await import("../lib/webAccess/spendGuard.ts");
+    const spec = adapter.listModels().find(m => m.upstreamId === "v7")!;
+    for (const task of spec.tasks) {
+      const input = { model: spec.id, task, durationSec: 5, resolution: "720p", inputs: [], ...sound };
+      assert.deepEqual(estimateMediaUsd(spec, input), { usd: 0.3556, basis: "exact" });
+      const quote = quoteFor(spec, { ...input, kind: spec.kind });
+      assert.ok(quote.state === "exact");
+      assert.equal(quote.usd, 0.3556);
+      assert.equal(quote.price.usd, 16 / 225);
+    }
+    assert.deepEqual(estimateMediaUsd(spec, { model: spec.id, task: "text-to-video", inputs: [], durationSec: 5, ...sound }),
+      { usd: 1.3333, basis: "upper-bound" });
+  });
+}
+
+test("V6 and V6 Max still split 720p prices by audio and exclude reference video rates", async () => {
+  const { quoteFor } = await import("../lib/providers/media/priceQuote.ts");
+  for (const [id, off, on] of [["v6", 9, 12], ["v6-max", 11, 15], ["c1", 10, 13]] as const) {
+    const spec = adapter.listModels().find(m => m.upstreamId === id)!;
+    for (const audio of [false, true]) {
+      const quote = quoteFor(spec, { kind: "video", task: "text-to-video", resolution: "720p", durationSec: 5, audio });
+      assert.ok(quote.state === "exact");
+      assert.equal(quote.price.usd, (audio ? on : off) / 225);
+    }
+  }
+});

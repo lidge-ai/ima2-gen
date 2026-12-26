@@ -60,7 +60,8 @@ function model(id: "v7" | "v6-max" | "v6" | "c1", rates: readonly number[]): Med
       ...rates.map((credits, i) => ({
         unit: "second" as const,
         usd: credits / 225,
-        variant: v7 ? `${resolutions[i]} all audio settings` : `${resolutions[i % 4]} audio ${i < 4 ? "off" : "on"}, no video references; ` +
+        // V7 charges by resolution alone. Sound qualifiers select audio-specific rows.
+        variant: v7 ? resolutions[i]! : `${resolutions[i % 4]} audio ${i < 4 ? "off" : "on"}, no video references; ` +
           `${credits} credits/s, 225 credits/USD`,
         source: PRICE,
         checkedAt: "2026-12-26",

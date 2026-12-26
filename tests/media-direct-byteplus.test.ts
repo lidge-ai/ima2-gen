@@ -444,3 +444,32 @@ test("Seedance 2.6 Flash enforces region, pricing units and source-preserving ed
   const price = adapter.listModels().find((m) => m.id === model)?.pricing[0];
   assert.deepEqual([price?.unit, price?.usd], ["1k-tokens", 4.7 / 1000]);
 });
+
+for (const version of ["2.5", "2.5-flash", "2.6", "2.6-flash"]) {
+  test("Seedance " + version + " sends both output formats and reads the returned MIME type", async () => {
+    for (const output_format of ["mp4", "mov"]) {
+      const calls: Call[] = [];
+      const ctx = ctxWith([{ body: { id: "task-format" } }, { body: {
+        status: "succeeded", output_format, content: { video_url: "https://test.example/clip" },
+      } }], calls);
+      const job = await adapter.submit(ctx, req({ model: "bytedance/seedance-" + version,
+        task: "text-to-video", prompt: "waves", vendorOptions: { output_format } }));
+      assert.equal(calls[0]?.url, HOST + "/contents/generations/tasks");
+      assert.equal((calls[0]?.body as Record<string, unknown>).output_format, output_format);
+      const result = await adapter.poll(ctx, job);
+      assert.ok(result.status === "succeeded");
+      assert.equal(result.outputs[0]?.mimeType, output_format === "mov" ? "video/quicktime" : "video/mp4");
+    }
+  });
+}
+
+test("Seedance rejects unsupported models and invalid output formats before submission", async () => {
+  const calls: Call[] = [];
+  for (const version of ["2", "2-fast", "2-mini", "2.5", "2.6", "2.6-flash"]) {
+    for (const output_format of version.startsWith("2.") ? ["avi", ["mov"]] : ["mp4", "mov"]) {
+      await assert.rejects(adapter.submit(ctxWith([], calls), req({ model: "bytedance/seedance-" + version,
+        task: "text-to-video", prompt: "waves", vendorOptions: { output_format } })), /output_format/);
+    }
+  }
+  assert.equal(calls.length, 0);
+});

@@ -63,8 +63,8 @@ const genBody = `{
   <p>
     Quality: low, medium, high. Moderation: auto, low. Provider: auto, oauth, api, grok, grok-api,
     agy, gemini-api, atlascloud, minimax, nai, comfy. Both GPT OAuth and API-key lanes offer <code>gpt-6-luna</code>, <code>gpt-6.1-terra</code>, <code>gpt-6.2-sol</code>, and <code>gpt-6.2-astra</code>, defaulting to <code>gpt-6-luna</code>. Saved older IDs migrate to their corresponding tier on the same lane. Grok image models: <code>grok-imagine-image-2.0</code> (default),
-    <code>grok-imagine-image</code>; retired <code>grok-imagine-image-quality</code> / <code>-pro</code> ids migrate to 2.0, which receives <code>quality</code> (high is sent as medium). Gemini API models: <code>nano-banana-2</code>
-    (default) and <code>nano-banana-pro</code>. The web UI uses <code>GET /api/events</code>
+    <code>grok-imagine-image</code>; retired <code>grok-imagine-image-quality</code> / <code>-pro</code> ids migrate to 2.0, which receives <code>quality</code> (high is sent as medium). Gemini API models: <code>nano-banana-2</code>,
+    <code>nano-banana-3</code> and <code>nano-banana-pro</code>. The web UI uses <code>GET /api/events</code>
     (SSE multiplexing) for all generation progress: POST routes accept
     <code>{"{ async: true, requestId }"}</code> and respond <code>202</code>;
     events (<code>phase</code>, <code>partial</code>, <code>done</code>, <code>error</code>)
@@ -192,7 +192,7 @@ const genBody = `{
       <tr><td><code>GROK_RATE_LIMITED</code> · <code>GROK_AUTH_FAILED</code></td><td>xAI rate-limit, or an auth failure on the xAI OAuth session or API key.</td></tr>
       <tr><td><code>GROK_SEARCH_TIMEOUT</code> · <code>GROK_PLANNER_TIMEOUT</code> · <code>GROK_IMAGE_TIMEOUT</code></td><td>One Grok phase exceeded its timeout budget.</td></tr>
       <tr><td><code>GEMINI_API_KEY_MISSING</code></td><td>Gemini API provider requested without a configured API key or Vertex AI credentials.</td></tr>
-      <tr><td><code>INVALID_GEMINI_API_IMAGE_MODEL</code></td><td>Gemini API model is not one of the valid values (nano-banana-2, nano-banana-pro).</td></tr>
+      <tr><td><code>INVALID_GEMINI_API_IMAGE_MODEL</code></td><td>Gemini API model is not one of the valid values (nano-banana-2, nano-banana-3, nano-banana-pro).</td></tr>
       <tr><td><code>GENERATION_TIMEOUT</code></td><td>Gemini API generation timed out (120s limit).</td></tr>
     </tbody>
   </table>

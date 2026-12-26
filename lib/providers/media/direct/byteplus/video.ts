@@ -141,9 +141,9 @@ function checkOptions(model: MediaModelSpec, limits: SeedanceLimits, options: Re
     invalid("Draft mode is only offered on Seedance 2.5");
   if (
     "output_format" in options &&
-    (limits.family !== "2.5" || !["mp4", "mov"].includes(String(options.output_format)))
+    (!["2.5", "2.6"].includes(limits.family) || (options.output_format !== "mp4" && options.output_format !== "mov"))
   ) {
-    invalid("output_format is mp4 or mov, on Seedance 2.5 models only");
+    invalid("output_format is mp4 or mov, on Seedance 2.5 and 2.6 models only");
   }
   const priority = options.priority;
   if (priority !== undefined && !(Number.isInteger(priority) && Number(priority) >= 0 && Number(priority) <= 9))

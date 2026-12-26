@@ -111,3 +111,13 @@ it("keeps Banana 3 on the API lane and uses its output rates", () => {
   assert.deepEqual(["auto", "1024x1024", "2048x2048", "4096x4096"].map((size) =>
     estimateGeminiApiCost(size, "nano-banana-3")), [0.0336, 0.0336, 0.0504, 0.113]);
 });
+
+for (const locale of ["en", "ko", "zh-Hans", "zh-Hant"]) {
+  it("explains the Gemini API model choices and Banana 3 limits in " + locale, () => {
+    const copy = JSON.parse(readSource("ui/src/i18n/" + locale + ".json")).provider;
+    for (const id of ["nano-banana-2", "nano-banana-3", "nano-banana-pro"]) {
+      assert.ok(copy.geminiApiCompatBodyLong.includes(id), id);
+    }
+    for (const body of [copy.geminiApiCompatBody, copy.geminiApiCompatBodyLong]) assert.match(body, /1K.*4K/);
+  });
+}
