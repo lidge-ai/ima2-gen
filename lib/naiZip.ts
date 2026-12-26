@@ -1,3 +1,4 @@
+import { getProvider } from "./providers/registry.js";
 // lib/naiZip.ts — minimal single-entry ZIP reader for NovelAI responses.
 //
 // NovelAI returns generated images as a ZIP archive rather than JSON, and the
@@ -25,7 +26,7 @@ const METHOD_DEFLATE = 8;
 const ZIP64_SENTINEL = 0xffffffff;
 
 /** Matches the MiniMax download cap so one provider cannot outspend the others. */
-const MAX_ENTRY_BYTES = 50 * 1024 * 1024;
+const MAX_ENTRY_BYTES = getProvider("nai").limits.maxInputBytes!;
 
 function naiZipError(message: string, code: string): Error {
   const err = new Error(message) as Error & { status?: number; code?: string; isOperational?: boolean };

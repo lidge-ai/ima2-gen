@@ -89,6 +89,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/events-backpressure.test.ts`
 - `tests/events-channel-contract.test.ts`
 - `tests/filename.test.ts`
+- `tests/gemini-transport-parity.test.ts`
 - `tests/generate-route-validation-error.test.ts`
 - `tests/generated-static-privacy.test.ts`
 - `tests/generation-errors.test.ts`
@@ -187,6 +188,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/media-direct-google.test.ts`
 - `tests/media-direct-heygen.test.ts`
 - `tests/media-direct-ideogram.test.ts`
+- `tests/media-direct-imagineart.test.ts`
 - `tests/media-direct-kling-legacy.test.ts`
 - `tests/media-direct-kling.test.ts`
 - `tests/media-direct-l2-common.test.ts`
@@ -318,6 +320,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/server-code-preservation.test.ts`
 - `tests/service-command-contract.test.ts`
 - `tests/service-manager-parse.test.ts`
+- `tests/service-windows-stop.test.ts`
 - `tests/showcase-routes.test.ts`
 - `tests/size-nudge-contract.test.ts`
 - `tests/skill-video-claims-contract.test.ts`
@@ -536,7 +539,6 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/gallery-shortcuts-visible-domain-contract.test.ts`
 - `tests/gallery-viewer-navigation-contract.test.ts`
 - `tests/gemini-api-wire-contract.test.ts`
-- `tests/gemini-transport-parity.test.ts`
 - `tests/gen-output-path-contract.test.ts`
 - `tests/generation-controls-ux-contract.test.ts`
 - `tests/generation-limit-unlock-contract.test.ts`

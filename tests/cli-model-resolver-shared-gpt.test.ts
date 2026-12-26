@@ -71,10 +71,10 @@ describe("shared GPT lane resolution", () => {
 
   it("resolves all shared GPT aliases using the default lane and falls back to OAuth", () => {
     const catalog = makeCatalog();
-    const ids = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"];
+    const ids = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"];
     catalog.lanes.oauth.models.image = ids.map((id) => ({ id }));
     catalog.lanes.api.models.image = ids.map((id) => ({ id }));
-    for (const [alias, model] of [["luna", ids[0]], ["terra", ids[1]], ["sol", ids[2]], ["astra", ids[3]], [ids[0], ids[0]]]) {
+    for (const [alias, model] of [["luna", ids[0]], ["terra", ids[1]], ["sol", ids[2]], ["astra", ids[3]], [ids[0], ids[0]], [ids[4], ids[4]]]) {
       assert.deepStrictEqual(resolveTarget("image", { model: alias }, catalog, { image: "api/gpt-6-luna" }), {
         ok: true, lane: "api", model, transport: "core",
       });

@@ -246,7 +246,7 @@ ima2 skill install --tmp        # install to a temp dir (fallback)
 | `api` | `OPENAI_API_KEY` | ✓ | | Responses API `image_generation` tool; masks, multimode, nodes |
 | `grok` | xAI OAuth (`ima2 grok login`) | ✓ | ✓ | Web search + planner pass before the Images API |
 | `grok-api` | `XAI_API_KEY` | ✓ | ✓ | Direct xAI Images API |
-| `gemini-api` | `GEMINI_API_KEY` or Vertex service account | ✓ | | `nano-banana-2`, `nano-banana-pro`, 512px to 4K |
+| `gemini-api` | `GEMINI_API_KEY` or Vertex service account | ✓ | | `nano-banana-2`, `nano-banana-3` (1K–4K), `nano-banana-pro` |
 | `agy` | Antigravity CLI | ✓ | | Gemini `nano-banana-2` / `nano-banana-pro` through `agy -p` |
 | `nai` | NovelAI API token | ✓ | | Four NAI Diffusion models, text-to-image |
 | `comfy` | Local ComfyUI | ✓ | ✓ | Registered image and video workflows |
@@ -265,7 +265,7 @@ GPT OAuth and API-key lanes both offer `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-s
 - `provider: "grok-api"` calls the xAI Images API directly with `XAI_API_KEY` (no OAuth session involved).
 - `provider: "nai"` calls the NovelAI image API with a persistent API token (saved in Settings > API Keys or `NOVELAI_API_KEY`; no fixed token prefix is required). Four models: `nai-diffusion-5-full`, `nai-diffusion-5-curated`, `nai-diffusion-4-5-full`, `nai-diffusion-4-5-curated`. Responses arrive as a ZIP archive that ima2 decodes to PNG. Text-to-image only — reference images, edits, and masks are refused rather than silently dropped. Browser and CLI surfaces expose negative prompt, sampler/schedule, steps/guidance/CFG rescale, seed, presets, Auto SMEA, Decrisper, Variety+, and V5 alpha.
 - `provider: "agy"` spawns the Antigravity CLI (`agy -p`) to generate images via Google Gemini's `default_api:generate_image` tool (models: `nano-banana-2` and `nano-banana-pro`). Output is fixed at 1024×1024 JPEG, max 3 reference images. No web search, quality, or size controls.
-- `provider: "gemini-api"` calls the Google Generative Language API directly. Supports two models: `nano-banana-2` (Gemini 3.1 Flash Image) and `nano-banana-pro` (Gemini 3 Pro Image). Auth is via `GEMINI_API_KEY` env var, web UI key management, or a Vertex AI service account JSON (`VERTEX_SERVICE_ACCOUNT_JSON`). When both an API key and Vertex credentials are configured, Vertex takes priority. Supports variable aspect ratios (1:1 through 21:9) and four resolution tiers (512px, 1K, 2K, 4K); these controls are only honored on the direct API path — the Vertex AI endpoint ignores aspect/size because it does not accept the `response_format` field. Per-model cost differs: `nano-banana-2` (Flash): 512=$0.001, 1K=$0.003, 2K=$0.004, 4K=$0.006; `nano-banana-pro`: 1K=$0.007, 2K=$0.007, 4K=$0.013. No web search or mask controls.
+- `provider: "gemini-api"` calls the Google Generative Language API directly. Choose `nano-banana-2`, `nano-banana-3` or `nano-banana-pro`. Set `GEMINI_API_KEY` or configure Vertex AI with `VERTEX_SERVICE_ACCOUNT_JSON` in the environment or Settings. Both paths support aspect ratio and resolution. Nano Banana 3 offers 1K, 2K and 4K here. The direct media model `google/nano-banana-3` also offers 8K. [Output pricing](https://aistudio.google.com/docs/pricing#gemini-nano-banana-3) excludes input and thinking tokens.
 - API-key generation supports classic generate, edit, mask-guided edit, multimode, and node generation.
 - Grok generation supports Classic, Node, and Agent flows. If a Classic reference, Node parent image, or Agent current image is present, ima2 switches the final Grok call to xAI image edit so image-to-image context is preserved.
 
@@ -288,11 +288,11 @@ Grok video generation defaults to canonical `grok-imagine-video-1.5`; `grok-imag
 |---|---|
 | `ima2 serve [--dev]` | Start the local web server in this terminal; `--dev` enables verbose server diagnostics; `--background` is the same as `ima2 start` |
 | `ima2 start [--port N] [--json]` | Start the server in the background and return once it answers. Already running → says so and exits 0. The port is pinned: a busy port is an error, never a silent hop. Output goes to `~/.ima2/logs/server.log` |
-| `ima2 stop [--json] [--service] [--force]` | Stop the running server safely: the advertised pid is checked against `/api/health` (or, when the server is unreachable, against its process start time), then a graceful admin-API stop, then signals (`taskkill` on Windows). A login-service server needs `--service`, so KeepAlive does not bring it straight back. `--expect-pid` with `--expect-boot` or `--expect-started` refuses unless exactly that server runs |
+| `ima2 stop [--json] [--service] [--force]` | Stop the running server safely: the advertised pid is checked against `/api/health` (or, when the server is unreachable, against its process start time), then a graceful admin-API stop, then signals (`taskkill` on Windows). A login-service server needs `--service`, so KeepAlive (or the Windows logon task's restart loop) does not bring it straight back. `--expect-pid` with `--expect-boot` or `--expect-started` refuses unless exactly that server runs |
 | `ima2 restart [--port N]` | Stop a terminal or background server, then start it again in the background |
 | `ima2 status --runtime [--json]` | Who runs the server: pid, URL, launcher (terminal, `ima2 start`, login service or desktop app), boot id and service state. Exits 0 when running, 3 when not, 1 when it cannot tell |
 | `ima2 logs [-n N] [-f]` | Show or follow the background server log |
-| `ima2 service <sub>` | Background service: `install`/`uninstall`/`start`/`stop`/`restart`/`status`/`logs`/`repair` — launchd on macOS, systemd user unit on Linux, auto-start on login with crash restart |
+| `ima2 service <sub>` | Background service: `install`/`uninstall`/`start`/`stop`/`restart`/`status`/`logs`/`repair` — launchd on macOS, systemd user unit on Linux, a Task Scheduler logon task on Windows (no admin rights), auto-start on login with crash restart |
 | `ima2 setup` | Reconfigure saved auth |
 | `ima2 update [--check] [--tag latest\|preview] [--yes] [--json]` | Update a global npm install and restart the service or background server it owns; `--check` only reports |
 | `ima2 status` | Show config and OAuth status |

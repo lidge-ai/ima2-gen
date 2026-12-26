@@ -10,7 +10,7 @@
 |---|---|
 | `ima2 serve [--dev]` |啟動本地網路伺服器；`--dev`啟用詳細的伺服器診斷|
 | `ima2 start [--port N] [--json]` |在背景啟動伺服器，健康檢查通過後返回；已在執行則直接成功（結束碼 0）。連接埠固定，被佔用時回報錯誤而不是換連接埠。日誌：`~/.ima2/logs/server.log`|
-| `ima2 stop [--json] [--service] [--force]` |安全停止伺服器；登入服務啟動的伺服器需加 `--service`（透過 launchd/systemd 停止）。`--expect-pid` 搭配 `--expect-boot` 或 `--expect-started` 時，只停止確認過的那個伺服器|
+| `ima2 stop [--json] [--service] [--force]` |安全停止伺服器；登入服務啟動的伺服器需加 `--service`（透過 launchd/systemd/Windows 工作排程器登入工作停止）。`--expect-pid` 搭配 `--expect-boot` 或 `--expect-started` 時，只停止確認過的那個伺服器|
 | `ima2 restart [--port N]` |停止終端機或背景啟動的伺服器，再於背景啟動|
 | `ima2 status --runtime [--json]` |誰在執行伺服器：pid、URL、啟動方（終端機、`ima2 start`、登入服務、桌面應用程式）、boot id、服務狀態。執行中結束碼 0，未執行 3，無法判斷 1|
 | `ima2 logs [-n N] [-f]` |檢視或持續輸出背景伺服器日誌|
@@ -89,7 +89,7 @@
 - `oauth` 強制使用 GPT OAuth：伺服器直接呼叫 ChatGPT，GPT-6 規劃、`gpt-image-2` 出圖。
 - `grok`使用`~/.progrok/auth.json`中的xAI OAuth工作階段直接呼叫`https://api.x.ai`。經典一代首次運行強制xAI透過回應進行網路搜尋API，然後詢問`grok-4.5`打電話ima2是當地的`generate_image`工具，那麼ima2執行xAI `/v1/images/generations`. `grok-4.3`仍然可以作為顯式相容性覆蓋使用。如果`--ref`附加圖像，最後一步使用xAI `/v1/images/edits`相反，圖像到圖像/參考上下文被保留。型號：`grok-imagine-image-2.0`（預設，接收 quality low/medium/auto，high 以 medium 傳送）、`grok-imagine-image`；已退役的 `grok-imagine-image-quality` / `-pro` 會遷移至 2.0。大小映射到xAI `aspect_ratio`和`resolution`;這UI網路搜尋切換是OpenAI-僅提供者因為Grok搜尋始終在此路徑中進行。
 - `agy`產生Antigravity CLI透過Google生成Gemini (`nano-banana-2`）。固定1024×1024JPEG輸出，最多 3 個參考值沒有網路搜尋、品質、尺寸或遮罩控制。如果`agy`不在伺服器進程 PATH 上，ima2也檢查常見的用戶本地安裝，例如`~/.local/bin/agy`;放`IMA2_AGY_BIN=/absolute/path/to/agy`強制使用特定的二進位。
-- `gemini-api`呼叫 Google 生成語言API直接地。型號：`nano-banana-2` (Gemini3.1 Flash 影像）和`nano-banana-pro` (Gemini3 專業圖像）。使用`--model nano-banana-2`或者`--model nano-banana-pro`來選擇。支援`--size`對於直接的寬高比和解析度 (512px–4K)API小路;Vertex AI忽略方面/大小。需要`GEMINI_API_KEY`或一個Vertex AI服務帳戶（`VERTEX_SERVICE_ACCOUNT_JSON`）。切換自`agy`或者`gemini-api`提供者自動選擇相應的Gemini模型;切換離開重置為GPT預設.
+- `gemini-api` 支援 `nano-banana-2`、`nano-banana-3` 和 `nano-banana-pro`。Nano Banana 3 可選 1K、2K 或 4K。使用 `--model nano-banana-3` 和 `--size 832x1248` 選擇 2:3 的 1K 圖片。需要`GEMINI_API_KEY`或一個Vertex AI服務帳戶（`VERTEX_SERVICE_ACCOUNT_JSON`）。切換自`agy`或者`gemini-api`提供者自動選擇相應的Gemini模型;切換離開重置為GPT預設.
 - `atlascloud`致電 Atlas Cloud 媒體API直接地。型號：`openai/gpt-image-2/text-to-image`用於文字到圖像和`openai/gpt-image-2/edit`當附有參考文獻時。需要`ATLASCLOUD_API_KEY`;網路搜尋、推理、遮罩和視訊控制將被忽略。
 - `minimax`稱為MiniMax影像生成API直接在`POST /v1/image_generation`。型號：`image-01`用於文字到圖像和`image-01-live`當附加參考影像時（映射到`subject_reference`場地）。區域選擇全域（`https://api.minimax.io/v1`，預設）或中國（`https://api.minimaxi.com/v1`, `IMA2_MINIMAX_REGION=cn_zh`） 根據URL. `--size`映射到最接近的支持`aspect_ratio`;回應以 URL 或 base64 形式傳回。需要`MINIMAX_API_KEY`;網路搜尋、推理、遮罩和影片控制被忽略，影像到影像最多支援一個主題參考。
 - `runway` / `higgsfield`（僅限生成/視訊）路線MCP非同步管道（`POST /api/mcp/generate` + SSE等待）。Runway需要一個MCP聯繫;Higgsfield僅保留目錄（`locked`）直到付費計劃。MCP車道接受`-n 1`僅，圖庫檔案名`--ref`，並拒絕僅核心標誌`FLAG_NOT_SUPPORTED`.

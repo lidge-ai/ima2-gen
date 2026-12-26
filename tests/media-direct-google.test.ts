@@ -48,6 +48,9 @@ test('key validation and failed interaction', async () => {
 });
 
 test('Omni 1.1 uses documented model id and 10 second maximum', async () => {
+ const legacy = adapter.listModels().find((m) => m.upstreamId === 'gemini-omni-1.1-flash');
+ assert.match(legacy!.label, /deprecated/);
+ assert.deepEqual(legacy!.pricing, adapter.listModels().find((m) => m.upstreamId === 'gemini-omni-1.2-flash')!.pricing);
  const {ctx,calls}=fake([{body:{id:'one'}}]);
  await adapter.submit(ctx,{...request,model:'google/gemini-omni-flash-1.1',durationSec:10});
  assert.equal(JSON.parse(String(calls[0]?.init?.body)).model,'gemini-omni-1.1-flash');

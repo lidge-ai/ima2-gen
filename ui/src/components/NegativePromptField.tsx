@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { useLayoutEffect, useRef } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useI18n } from "../i18n";
@@ -29,10 +30,10 @@ export function NegativePromptField({ variant, onSubmit }: NegativePromptFieldPr
   const { t } = useI18n();
 
   useLayoutEffect(() => {
-    if (provider !== "nai") composingRef.current = false;
+    if (!providerFacts(provider)?.novelControls) composingRef.current = false;
   }, [provider]);
 
-  if (provider !== "nai") return null;
+  if (!providerFacts(provider)?.novelControls) return null;
 
   const id = `negative-prompt-${variant}`;
   const hintId = `${id}-hint`;

@@ -23,7 +23,7 @@ export const GROK_FALLBACK_IMAGE_MODEL = "grok-imagine-image-2.0";
  * GPT-6.2 Sol and Astra require low or higher; see 001 §1.
  * An explicit non-none effort is never downgraded.
  */
-const MODELS_WITHOUT_NONE_EFFORT = new Set(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra"]);
+const MODELS_WITHOUT_NONE_EFFORT = new Set(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6-astra"]);
 
 /** Coerce only the unsupported pairing; any other model/effort passes through. */
 export function coerceReasoningEffortForModel(model: string | undefined, effort: string | undefined): string | undefined {

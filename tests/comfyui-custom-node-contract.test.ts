@@ -22,7 +22,7 @@ sys.modules["PIL"].Image = object()
 node = runpy.run_path(sys.argv[1])
 models = json.loads(sys.argv[2])
 options = node["Ima2Generate"].INPUT_TYPES()["optional"]["model"][0]
-assert options == ["", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", *models], options
+assert options == ["", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", *models], options
 sent = []
 generate = node["Ima2Generate"].generate
 generate.__globals__["_post_generate"] = lambda url, payload, timeout: sent.append(payload) or {}

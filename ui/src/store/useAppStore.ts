@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 // All localStorage keys this store touches MUST be listed in
 // ./persistenceRegistry.ts. The contract test
 // tests/settings-persistence-contract.test.ts enforces this invariant.
@@ -207,7 +208,7 @@ export const useAppStore = create<AppState>((set, get, store) => ({
   assetsFilters: { kind: null, folderId: null, tag: null, q: "" },
   assetGenPrompt: "",
   assetGenBackground: "chroma-green",
-  assetGenProvider: initialSelection.provider === "grok" || initialSelection.provider === "grok-api" ? initialSelection.provider : "oauth",
+  assetGenProvider: providerFacts(initialSelection.provider)?.xai ? initialSelection.provider : "oauth",
   assetGenKind: "image",
   assetGenVideoDuration: 5,
   assetGenVideoResolution: "720p",
@@ -245,7 +246,7 @@ export const useAppStore = create<AppState>((set, get, store) => ({
     // Grok has no transparent-background parameter, so switching to it must
     // not leave a stale "transparent" selection that silently returns an
     // opaque image.
-    ...((v === "grok" || v === "grok-api") && state.assetGenBackground === "transparent"
+    ...(providerFacts(v)?.xai && state.assetGenBackground === "transparent"
       ? { assetGenBackground: "chroma-green" as const }
       : {}),
   })),

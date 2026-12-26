@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { Select } from "./controls/Select";
 import { API_IMAGE_TOOL_MODEL_OPTIONS, IMAGE_COMPLEXITY_VALUES, isImage26ToolModel } from "../lib/imageModels";
 import type { ImageComplexity, ImageToolModel } from "../types";
@@ -19,6 +20,7 @@ import { McpGenerationControls } from "./settings/McpGenerationControls";
 import { ComfyGenerationControls } from "./settings/ComfyGenerationControls";
 import { useMcpProviders } from "../lib/mcpProviders";
 import type { Format, GeminiImageModel, Moderation, Quality } from "../types";
+import { geminiParams, geminiPreset, geminiSizes } from "../../../lib/geminiImageSizing.js";
 
 const FORMAT_ITEMS = [
   { value: "png" as const, label: "PNG" },
@@ -45,47 +47,6 @@ const GEMINI_RESOLUTIONS = [
   { value: "2K", label: "2K" },
   { value: "4K", label: "4K" },
 ];
-
-const GEMINI_RATIO_TO_SIZE: Record<string, Record<string, string>> = {
-  "1:1":  { "512": "512x512",  "1K": "1024x1024", "2K": "2048x2048", "4K": "4096x4096" },
-  "2:3":  { "512": "424x632",  "1K": "848x1264",  "2K": "1696x2528", "4K": "3392x5056" },
-  "3:2":  { "512": "632x424",  "1K": "1264x848",  "2K": "2528x1696", "4K": "5056x3392" },
-  "3:4":  { "512": "448x600",  "1K": "896x1200",  "2K": "1792x2400", "4K": "3584x4800" },
-  "4:3":  { "512": "600x448",  "1K": "1200x896",  "2K": "2400x1792", "4K": "4800x3584" },
-  "4:5":  { "512": "464x576",  "1K": "928x1152",  "2K": "1856x2304", "4K": "3712x4608" },
-  "5:4":  { "512": "576x464",  "1K": "1152x928",  "2K": "2304x1856", "4K": "4608x3712" },
-  "9:16": { "512": "384x688",  "1K": "768x1376",  "2K": "1536x2752", "4K": "3072x5504" },
-  "16:9": { "512": "688x384",  "1K": "1376x768",  "2K": "2752x1536", "4K": "5504x3072" },
-  "21:9": { "512": "792x168",  "1K": "1584x672",  "2K": "3168x1344", "4K": "6336x2688" },
-};
-
-function parseCurrentGeminiSettings(size: string): { ratio: string; res: string } | null {
-  for (const [ratio, resMap] of Object.entries(GEMINI_RATIO_TO_SIZE)) {
-    for (const [res, sizeStr] of Object.entries(resMap)) {
-      if (sizeStr === size) return { ratio, res };
-    }
-  }
-  return null;
-}
-
-// Mirrors the server-side nearest-ratio mapping in lib/geminiApiImageAdapter.ts
-// so the custom-size preview shows what the API will actually receive.
-function nearestGeminiParams(w: number, h: number): { ratio: string; res: string } {
-  const ratio = w / h;
-  let bestLabel = "1:1";
-  let bestDist = Infinity;
-  // Extended ratios match the server map in lib/geminiApiImageAdapter.ts,
-  // which accepts more than the 10 grid presets.
-  const labels = [...Object.keys(GEMINI_RATIO_TO_SIZE), "1:8", "8:1", "1:4", "4:1"];
-  for (const label of labels) {
-    const [rw, rh] = label.split(":").map(Number);
-    const dist = Math.abs(ratio - rw / rh);
-    if (dist < bestDist) { bestDist = dist; bestLabel = label; }
-  }
-  const maxDim = Math.max(w, h);
-  const res = maxDim <= 512 ? "512" : maxDim <= 1024 ? "1K" : maxDim <= 2048 ? "2K" : "4K";
-  return { ratio: bestLabel, res };
-}
 
 export function GenerationControlsPanel() {
   const { t } = useI18n();
@@ -116,29 +77,33 @@ export function GenerationControlsPanel() {
   const mcpProvider = useAppStore((s) => s.mcpProvider ?? null);
   const { providers: mcpProviders } = useMcpProviders();
   const showMultimodeControls = uiMode === "classic";
-  const isGrok = provider === "grok" || provider === "grok-api";
-  const isAgyOnly = provider === "agy";
-  const isGeminiApi = provider === "gemini-api";
+  const isGrok = providerFacts(provider)?.xai;
+  const isAgyOnly = providerFacts(provider)?.cli;
+  const isGeminiApi = providerFacts(provider)?.googleApi;
   const isAnyGemini = isAgyOnly || isGeminiApi;
-  const isNai = provider === "nai";
-  const isComfy = provider === "comfy";
+  const isNai = providerFacts(provider)?.novelControls;
+  const isComfy = providerFacts(provider)?.runtime;
   // NovelAI always returns PNG and reads none of the GPT-shaped controls, so
   // format and moderation would be inert switches.
   const hideFormatControls = isGrok || isAnyGemini || isNai;
 
-  const currentSize = sizePreset === "custom" ? `${customW}x${customH}` : "1024x1024";
+  const currentSize = sizePreset === "custom" ? `${customW}x${customH}` : sizePreset;
   const isGeminiAuto = isGeminiApi && sizePreset === "auto";
-  const geminiMatched = isGeminiApi && !isGeminiAuto ? parseCurrentGeminiSettings(currentSize) : null;
+  const geminiImageModel: GeminiImageModel = imageModel === "nano-banana-pro" || imageModel === "nano-banana-3" ? imageModel : "nano-banana-2";
+  const geminiSizeMap = geminiSizes(geminiImageModel);
+  const geminiMatched = isGeminiApi && !isGeminiAuto ? geminiPreset(currentSize, geminiImageModel) : null;
   const geminiSettings = geminiMatched ?? { ratio: "", res: "" };
   const isGeminiCustomSize = isGeminiApi && !isGeminiAuto && sizePreset === "custom" && !geminiMatched;
-  const geminiImageModel: GeminiImageModel = imageModel === "nano-banana-pro" ? "nano-banana-pro" : "nano-banana-2";
+  const geminiResolutions = geminiImageModel === "nano-banana-3"
+    ? GEMINI_RESOLUTIONS.filter((resolution) => resolution.value !== "512")
+    : GEMINI_RESOLUTIONS;
 
   const [geminiCustomOpen, setGeminiCustomOpen] = useState(false);
   const [geminiDraftW, setGeminiDraftW] = useState(String(customW));
   const [geminiDraftH, setGeminiDraftH] = useState(String(customH));
 
   const setGeminiSize = (ratio: string, res: string) => {
-    const sizeStr = GEMINI_RATIO_TO_SIZE[ratio || "1:1"]?.[res || "1K"] || "1024x1024";
+    const sizeStr = geminiSizeMap[ratio || "1:1"]?.[res || "1K"] || "1024x1024";
     const [w, h] = sizeStr.split("x").map(Number);
     setGeminiCustomOpen(false);
     setSizePreset("custom");
@@ -158,7 +123,7 @@ export function GenerationControlsPanel() {
     { value: "low" as const, label: t("quality.lowLabel"), sub: t("quality.lowSub") },
     { value: "medium" as const, label: t("quality.mediumLabel"), sub: t("quality.mediumSub") },
     { value: "high" as const, label: t("quality.highLabel"), sub: t("quality.highSub") },
-    ...(provider === "api" && imageToolModel ? [
+    ...(providerFacts(provider)?.imageTools && imageToolModel ? [
       { value: "xhigh" as const, label: t("quality.xhighLabel") },
       { value: "max" as const, label: t("quality.maxLabel") },
     ] : []),
@@ -174,6 +139,7 @@ export function GenerationControlsPanel() {
   ];
   const geminiModelItems = [
     { value: "nano-banana-2" as const, label: "Nano", sub: "Banana 2" },
+    { value: "nano-banana-3" as const, label: "Nano", sub: "Banana 3" },
     { value: "nano-banana-pro" as const, label: "Nano", sub: "Banana Pro" },
   ];
   const providerCompat = isGrok
@@ -219,10 +185,10 @@ export function GenerationControlsPanel() {
       {!mediaSelection && <ProviderStatusSelect mcpProviders={mcpProviders} />}
       <MediaModelPicker />
       {mediaSelection ? null : <>
-      {provider === "oauth" && <p className="provider-helper">{t("provider.oauthImageHint")}</p>}
+      {providerFacts(provider)?.codexSession && <p className="provider-helper">{t("provider.oauthImageHint")}</p>}
       <details className="provider-compat-details">
         <summary>{providerCompat.title}</summary>
-        <p>{provider === "oauth" ? t("provider.oauthCompatBody") : providerCompat.body}</p>
+        <p>{providerFacts(provider)?.codexSession ? t("provider.oauthCompatBody") : providerCompat.body}</p>
       </details>
       {isGrok && (
         <div className="option-group grok-mode-toggle">
@@ -288,14 +254,14 @@ export function GenerationControlsPanel() {
         <div className="option-group">
           <div className="section-title">{t("size.grokResolutionTitle") || "Resolution"}</div>
           <div className="gemini-resolution-grid">
-            {GEMINI_RESOLUTIONS.map((r) => (
+            {geminiResolutions.map((r) => (
               <button
                 key={r.value}
                 type="button"
                 className={`option-btn${geminiSettings.res === r.value ? " active" : ""}`}
                 onClick={() => setGeminiSize(geminiSettings.ratio, r.value)}
               >
-                <span>{r.label}</span><br /><small>{GEMINI_RATIO_TO_SIZE[geminiSettings.ratio]?.[r.value]?.replace("x", "×") || ""}</small>
+                <span>{r.label}</span><br /><small>{geminiSizeMap[geminiSettings.ratio]?.[r.value]?.replace("x", "×") || ""}</small>
               </button>
             ))}
           </div>
@@ -349,7 +315,7 @@ export function GenerationControlsPanel() {
                   <span>{t("size.normalizedPreview")}</span>
                   <strong>
                     {(() => {
-                      const near = nearestGeminiParams(Number(geminiDraftW), Number(geminiDraftH));
+                      const near = geminiParams(`${Number(geminiDraftW)}x${Number(geminiDraftH)}`, geminiImageModel);
                       return `${near.ratio} · ${near.res}`;
                     })()}
                   </strong>
@@ -364,7 +330,7 @@ export function GenerationControlsPanel() {
         </>
       ) : (
         <>
-        {provider === "api" && (
+        {providerFacts(provider)?.imageTools && (
           <div className="option-group">
             <div className="section-title">{t("imageToolModel.title")}</div>
             <Select<ImageToolModel | "">
@@ -376,7 +342,7 @@ export function GenerationControlsPanel() {
             />
           </div>
         )}
-        {provider === "api" && isImage26ToolModel(imageToolModel) && (
+        {providerFacts(provider)?.imageTools && isImage26ToolModel(imageToolModel) && (
           <div className="option-group">
             <div className="section-title">{t("imageToolModel.complexityTitle")}</div>
             <Select<ImageComplexity | "">

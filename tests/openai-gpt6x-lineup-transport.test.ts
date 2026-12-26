@@ -59,7 +59,7 @@ describe("OAuth transport with empty catalog", { concurrency: false }, () => {
   });
   for (const model of ["gpt-6.1-terra", "gpt-6.2-astra"]) test(`6 lite fallback ${model}`, async () => assert.equal(await client.isLiteModel(model), true));
   test("6 client version floor", () => assert.ok(client.CODEX_CLIENT_VERSION_FLOOR.localeCompare("0.166.0", undefined, { numeric: true }) >= 0, `floor ${client.CODEX_CLIENT_VERSION_FLOOR} must be >= 0.166.0`));
-  for (const [model, effort] of [["gpt-6.1-terra", "none"], ["gpt-6.2-astra", "low"]]) {
+  for (const [model, effort] of [["gpt-6.1-terra", "none"], ["gpt-6.2-astra", "low"], ["gpt-6.3-astra", "low"]]) {
     test(`OAuth ${model} effort`, async () => {
       seen = [];
       const response = await transport.codexFetch("/v1/responses", { method: "POST", body: JSON.stringify({ model, input: "draw", reasoning: { effort: "none" }, stream: true }) });

@@ -37,7 +37,7 @@ before(async () => {
   emit("package.json", '{"type":"module","version":"fixture"}');
   const sources = [
     ...["client", "output", "error-hints", "args", "argsExplicit", "sse", "mcpJob", "characterResolve", "videoMcp",
-      "files", "modelResolver", "model-aliases", "recover-output", "serviceTemplates", "serviceManager"].map((n) => `bin/lib/${n}`),
+      "files", "modelResolver", "model-aliases", "recover-output", "serviceTemplates", "serviceManager", "serviceWindows", "runtime"].map((n) => `bin/lib/${n}`),
     ...["ping", "models", "defaults", "capabilities", "gen", "video", "upscale", "service", "prompt", "tools"].map((n) => `bin/commands/${n}`),
     ...["eventsPolicy", "jobStatus", "errInfo", "pngInfo", "sizeNudge", "backgroundPresets", "videoClientTimeouts", "openaiLegacyModels"].map((n) => `lib/${n}`),
     "lib/contracts/discovery", "lib/mcp/sanitizer", "lib/errors/providerMap", "lib/responsesErrors",
@@ -471,7 +471,8 @@ describe("raw CLI transport callsites", () => {
   });
   it("explicit service startup retries its selected target and reports its URL", async () => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    // A platform with no service manager skips every launchctl/systemctl/schtasks branch.
+    Object.defineProperty(process, "platform", { value: "freebsd", configurable: true });
     process.env.IMA2_SERVER = B;
     route = () => { if (seen.length === 1) throw new TypeError("not listening yet"); return Response.json({ ok: true }); };
     try {
@@ -578,8 +579,8 @@ describe("raw CLI transport callsites", () => {
   });
   it("service health polling starts unbound and honors only explicit env selection", async () => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-    // Skip every launchctl/systemctl branch; exercise the real polling consumer.
-    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    // Skip every launchctl/systemctl/schtasks branch; exercise the real polling consumer.
+    Object.defineProperty(process, "platform", { value: "freebsd", configurable: true });
     try {
       await client.resolveServer({ serverFlag: A }); seen.length = 0; route = () => denied();
       assert.equal((await invoke("service", ["start"])).exit, 4); assert.equal(seen.length, 1); assertTransport(seen[0]!, null);

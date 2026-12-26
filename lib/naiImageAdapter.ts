@@ -1,3 +1,4 @@
+import { getProvider } from "./providers/registry.js";
 // lib/naiImageAdapter.ts — NovelAI image-generation adapter.
 //
 // Calls POST {baseUrl}/ai/generate-image with a Bearer token. NovelAI answers
@@ -16,7 +17,7 @@ import { classifyNai402, naiError } from "./naiSubscription.js";
 
 export const NAI_DEFAULT_IMAGE_MODEL = "nai-diffusion-5-full";
 
-const NAI_TIMEOUT_MS = 180_000;
+const NAI_TIMEOUT_MS = getProvider("nai").limits.timeoutMs;
 
 /** Accepted by the V5 endpoint; the reference client offers exactly these. */
 export const NAI_SAMPLERS = [

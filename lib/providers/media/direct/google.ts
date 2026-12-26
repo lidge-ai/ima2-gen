@@ -6,11 +6,11 @@ const docs = 'https://aistudio.google.com/docs/omni';
 const models: readonly MediaModelSpec[] = [{
   id: 'google/gemini-omni-flash-1.2', upstreamId: 'gemini-omni-1.2-flash', vendor: 'google', label: 'Gemini Omni 1.2 Flash', kind: 'video',
   tasks: ['text-to-video', 'image-to-video', 'reference-to-video'],
-  params: { durationsSec: [3,4,5,6,7,8,9,10,11,12,13,14,15], resolutions: ['360p','720p','1080p','4k'], aspectRatios: ['16:9','9:16'], maxReferenceImages: 6, nativeAudio: true }, pricing: [{unit:'1k-tokens',usd:0.012,variant:'video output',source:'https://aistudio.google.com/docs/pricing#gemini-omni-1.2-flash',checkedAt:'2026-11-26'}], docsUrl: docs,
+  params: { durationsSec: [3,4,5,6,7,8,9,10,11,12,13,14,15], resolutions: ['360p','720p','1080p','4k'], aspectRatios: ['16:9','9:16'], maxReferenceImages: 6, nativeAudio: true }, pricing: [{unit:'1k-tokens',usd:0.012,variant:'video output',source:'https://aistudio.google.com/docs/pricing#gemini-omni-1.2-flash',checkedAt:'2026-12-26'}], docsUrl: docs,
 }, {
-  id:'google/gemini-omni-flash-1.1',upstreamId:'gemini-omni-1.1-flash',vendor:'google',label:'Gemini Omni 1.1 Flash',kind:'video',tasks:['text-to-video','image-to-video'],
+  id:'google/gemini-omni-flash-1.1',upstreamId:'gemini-omni-1.1-flash',vendor:'google',label:'Gemini Omni 1.1 Flash (deprecated, served by 1.2)',kind:'video',tasks:['text-to-video','image-to-video'],
   params:{durationsSec:[3,4,5,6,7,8,9,10],resolutions:['360p','720p','1080p','4k'],aspectRatios:['16:9','9:16']},
-  pricing:[{unit:'1k-tokens',usd:0.0175,variant:'video output',source:'https://aistudio.google.com/docs/pricing#gemini-omni-1.1-flash',checkedAt:'2026-11-26'}],docsUrl:docs,
+  pricing:[{unit:'1k-tokens',usd:0.012,variant:'video output',source:'https://aistudio.google.com/docs/pricing#gemini-omni-1.2-flash',checkedAt:'2026-12-26'}],docsUrl:docs,
 }];
 interface Interaction { id?: string; status?: string; steps?: Array<{ type?: string; content?: Array<{type?: string; data?: string; uri?: string; mime_type?: string}> }>; }
 function headers(ctx: MediaAdapterContext): Record<string, string> { return { 'x-goog-api-key': ctx.apiKey, 'Api-Revision':'2026-05-20' }; }

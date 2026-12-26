@@ -1,3 +1,4 @@
+import { providerFacts } from "../../generated/providers";
 import { useI18n } from "../../i18n";
 import { useAppStore } from "../../store/useAppStore";
 import type { Provider } from "../../types";
@@ -11,7 +12,7 @@ export function AssetGenModelPicker() {
   const { t } = useI18n();
   const provider = useAppStore((s) => s.assetGenProvider);
   const setProvider = useAppStore((s) => s.setAssetGenProvider);
-  const normalized: Provider = provider === "grok" || provider === "grok-api" ? "grok" : "oauth";
+  const normalized: Provider = providerFacts(provider)?.xai ? "grok" : "oauth";
   return (
     <div className="assetgen-field">
       <span className="assetgen-field__label" id="assetgen-model-label">{t("assetGen.model")}</span>

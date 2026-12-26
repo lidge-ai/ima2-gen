@@ -1,4 +1,4 @@
-import { isCoreProviderId, PROVIDER_SURFACE_SUPPORT } from "../generated/providers";
+import { providerFacts, isCoreProviderId, PROVIDER_SURFACE_SUPPORT } from "../generated/providers";
 
 export type CoreGenerationMode = "image" | "multimode" | "video";
 
@@ -10,11 +10,11 @@ export function effectiveCoreGenerationMode(input: {
   videoModelSelected?: string | false | null;
   comfyVideoWorkflow?: string | null;
 }): CoreGenerationMode {
-  if ((input.provider === "comfy" && input.comfyVideoWorkflow)
-    || ((input.provider === "grok" || input.provider === "grok-api") && input.videoModelSelected)) {
+  if ((providerFacts(input.provider)?.runtime && input.comfyVideoWorkflow)
+    || (providerFacts(input.provider)?.staticVideo && input.videoModelSelected)) {
     return "video";
   }
-  if (input.uiMode === "classic" && input.multimode && input.provider !== "nai"
+  if (input.uiMode === "classic" && input.multimode && !providerFacts(input.provider)?.singleOutput
     && isCoreProviderId(input.provider) && PROVIDER_SURFACE_SUPPORT[input.provider].multimode.supported) {
     return "multimode";
   }

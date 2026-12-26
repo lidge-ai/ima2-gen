@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from "node:path";
 import { parseVersion, PACKAGE_NAME } from "../../lib/updateVersion.js";
-import { launchdPlistPath, parseServiceConfigDir, systemdUnitPath } from "./serviceManager.js";
+import { launchdPlistPath, parseLauncherEnv, parseServiceConfigDir, systemdUnitPath, windowsLauncherPath } from "./serviceManager.js";
 
 export interface ExecResult { status: number | null; stdout: string; stderr: string }
 export interface ExecOptions { inherit?: boolean; shell?: boolean }
@@ -107,9 +107,11 @@ export function runNewCli(pkgDir: string, args: string[], exec: Exec): number {
   return exec(process.execPath, [join(pkgDir, "bin", "ima2.js"), ...args], { inherit: true, shell: false }).status ?? 1;
 }
 export function serviceArtifactPath(platform: NodeJS.Platform = process.platform): string | null {
+  if (platform === "win32") return windowsLauncherPath();
   return platform === "darwin" ? launchdPlistPath() : platform === "linux" ? systemdUnitPath() : null;
 }
 function serviceServerPath(text: string, platform: NodeJS.Platform): string | null {
+  if (platform === "win32") return parseLauncherEnv(text, "IMA2_SERVICE_SERVER") ?? null;
   if (platform === "darwin") {
     const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1];
     const server = array ? Array.from(array.matchAll(/<string>([^<]*)<\/string>/g))[1]?.[1] : null;
@@ -126,7 +128,8 @@ function serviceServerPath(text: string, platform: NodeJS.Platform): string | nu
  */
 function declaredConfigDir(text: string): string | null {
   const mentions = text.split("\n").filter((line) => line.includes("IMA2_CONFIG_DIR")).length;
-  const plain = /<key>IMA2_CONFIG_DIR<\/key>/.test(text) || /^Environment=IMA2_CONFIG_DIR=[^"'\\\s]*$/m.test(text);
+  const plain = /<key>IMA2_CONFIG_DIR<\/key>/.test(text) || /^Environment=IMA2_CONFIG_DIR=[^"'\\\s]*$/m.test(text)
+    || parseLauncherEnv(text, "IMA2_CONFIG_DIR") !== undefined;
   if (mentions > 0 && (!plain || mentions > 1)) return null;
   return parseServiceConfigDir(text);
 }

@@ -1,3 +1,4 @@
+import { getProvider } from "./providers/registry.js";
 import type { RuntimeContext } from "./runtimeContext.js";
 import { detectImageMimeFromB64 } from "./refs.js";
 import { logEvent } from "./logger.js";
@@ -167,7 +168,7 @@ async function fetchPrediction(apiKey: string, id: string, signal?: AbortSignal)
 }
 
 async function pollOutputUrl(apiKey: string, id: string, signal?: AbortSignal): Promise<string> {
-  const deadline = Date.now() + 180_000;
+  const deadline = Date.now() + getProvider("atlascloud").limits.timeoutMs;
   let lastStatus = "starting";
   while (Date.now() < deadline) {
     const json = await fetchPrediction(apiKey, id, signal);

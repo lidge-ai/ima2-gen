@@ -35,8 +35,76 @@ function authCases(get: GetFixture) {
   });
 }
 
+function presetCases(get: GetFixture) {
+  // Google image-generation dimension table, plus the older saved picker sizes.
+  const rows = [
+    ["2:3", "832x1248", "1664x2496", "848x1264", "1696x2528"],
+    ["3:2", "1248x832", "2496x1664", "1264x848", "2528x1696"],
+    ["3:4", "864x1152", "1752x2336", "896x1200", "1792x2400"],
+    ["4:3", "1152x864", "2336x1752", "1200x896", "2400x1792"],
+    ["4:5", "895x1120", "1817x2272", "928x1152", "1856x2304"],
+    ["5:4", "1120x895", "2272x1817", "1152x928", "2304x1856"],
+    ["9:16", "756x1344", "1530x2720", "768x1376", "1536x2752"],
+    ["16:9", "1344x756", "2720x1530", "1376x768", "2752x1536"],
+    ["21:9", "1493x640", "3061x1312", "1584x672", "3168x1344"],
+    ["1:1", "1024x1024", "2048x2048", "1024x1024", "2048x2048"],
+  ] as const;
+  for (const [ratio, one, two, savedOne, savedTwo] of rows) {
+    for (const [size, saved, tier, price] of [[one, savedOne, "1K", 0.0336], [two, savedTwo, "2K", 0.0504]] as const) {
+      it("Banana 3 picker and saved size " + ratio + " " + tier, async () => {
+        const f = get();
+        const { estimateGeminiApiCost } = await import("../ui/src/lib/cost.ts");
+        const model = "nano-banana-3";
+        const { geminiSizes } = await import("../lib/geminiImageSizing.ts");
+        assert.equal(geminiSizes(model)[ratio]?.[tier], size);
+        for (const value of [size, saved]) {
+          f.respond(() => success(), publicUrl("gemini-nano-banana-3"));
+          await f.run("preset", { model, size: value });
+          const image = JSON.parse(f.calls.at(-1)!.body).generation_config.response_format.image;
+          assert.equal(image.image_size, tier === "1K" ? "IMAGE_SIZE_ONE_K" : "IMAGE_SIZE_TWO_K", value);
+          assert.equal(estimateGeminiApiCost(value, model), price, value);
+        }
+        Object.assign(f.ctx, { hasVertexKey: true, geminiAuthMode: "vertex" }); f.vertex.ready = true;
+        f.respond(() => success(), vertexUrl("gemini-nano-banana-3"));
+        await f.run("preset", { model, size });
+        assert.deepEqual(JSON.parse(f.calls.at(-1)!.body).generationConfig.imageConfig, { aspectRatio: ratio, imageSize: tier });
+      });
+    }
+  }
+}
+
 function wireCases(get: GetFixture) {
-  for (const [model, native] of [["nano-banana-2", "gemini-3.1-flash-image"], ["nano-banana-pro", "gemini-3-pro-image"], ["fixture-native-model", "fixture-native-model"]])
+  it("Banana 3 preserves custom thresholds and rejects 512 before fetching", async () => {
+    const f = get(), model = "nano-banana-3";
+    f.respond(() => success(), publicUrl("gemini-nano-banana-3"));
+    await assert.rejects(f.run("small", { model, size: "512x512" }), { code: "GEMINI_API_BAD_REQUEST" });
+    assert.equal(f.calls.length, 0);
+    const { estimateGeminiApiCost } = await import("../ui/src/lib/cost.ts");
+    for (const [size, expected, price] of [
+      ["900x601", "ONE_K", 0.0336], ["849x1264", "TWO_K", 0.0504], ["2049x1200", "FOUR_K", 0.113],
+      ["352x2816", "ONE_K", 0.0336], ["3504x4672", "FOUR_K", 0.113],
+    ] as const) {
+      await f.run("custom", { model, size });
+      assert.equal(JSON.parse(f.calls.at(-1)!.body).generation_config.response_format.image.image_size, "IMAGE_SIZE_" + expected);
+      assert.equal(estimateGeminiApiCost(size, model), price);
+    }
+  });
+  it("Flash and Pro keep their own dimensions and rates", async () => {
+    const f = get();
+    const { estimateGeminiApiCost } = await import("../ui/src/lib/cost.ts");
+    for (const [model, upstream, size, expected, price] of [
+      ["nano-banana-2", "gemini-3.1-flash-image", "424x632", "FIVE_TWELVE", 0.045],
+      ["nano-banana-2", "gemini-3.1-flash-image", "848x1264", "ONE_K", 0.067],
+      ["nano-banana-pro", "gemini-3-pro-image", "1696x2528", "TWO_K", 0.134],
+      ["nano-banana-2", "gemini-3.1-flash-image", "832x1248", "TWO_K", 0.101],
+    ] as const) {
+      f.respond(() => success(), publicUrl(upstream));
+      await f.run("other model", { model, size });
+      assert.equal(JSON.parse(f.calls.at(-1)!.body).generation_config.response_format.image.image_size, "IMAGE_SIZE_" + expected);
+      assert.equal(estimateGeminiApiCost(size, model), price);
+    }
+  });
+  for (const [model, native] of [["nano-banana-2", "gemini-3.1-flash-image"], ["nano-banana-pro", "gemini-3-pro-image"], ["nano-banana-3", "gemini-nano-banana-3"], ["fixture-native-model", "fixture-native-model"]])
     it(`model alias/pass-through ${model}`, async () => {
       const f = get(); f.respond(() => success(), publicUrl(native));
       await f.run("alias", { model }); assert.equal(f.calls.length, 1);
@@ -194,7 +262,7 @@ if (executionTestProcess(import.meta.url)) {
       f.respond(() => success());
     });
     const get = () => f;
-    authCases(get); wireCases(get); resultCases(get); errorCases(get); cancellationCases(get);
+    authCases(get); presetCases(get); wireCases(get); resultCases(get); errorCases(get); cancellationCases(get);
   });
   it("Q06-5/12 fresh emitted graph executes full Vertex wire without skips", { timeout: 20_000 }, emittedVertexProbe);
 }

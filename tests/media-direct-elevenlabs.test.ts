@@ -29,6 +29,14 @@ test("request and synchronous result", async () => {
   assert.equal((await adapter.poll(ctx, job)).status, "failed");
 });
 
+test("Flash 2.5 and legacy Turbo keep separate IDs", async () => {
+  for (const [model, upstreamId] of [["eleven-turbo-v2.5", "eleven_turbo_v2_5"], ["eleven-flash-v2.5", "eleven_flash_v2_5"]]) {
+    const { calls, ctx } = setup();
+    await adapter.submit(ctx, { ...request, model: `elevenlabs/${model}`, prompt: "Hello" });
+    assert.equal(JSON.parse(String(calls[0]?.init.body)).model_id, upstreamId);
+  }
+});
+
 test("validates keys without generation", async () => {
   const ok = setup(); assert.equal((await adapter.validateKey(ok.ctx)).ok, true);
   assert.equal(ok.calls[0]?.init.method, "GET");
@@ -73,4 +81,14 @@ test("transport failures and hostile options cannot leak the key", async () => {
   await assert.rejects(adapter.submit(failing, request), (error: Error) => !error.message.includes(key) && !adapter.normalizeError(error).message.includes(key));
   await assert.rejects(adapter.submit(ctx, { ...request, vendorOptions: { [key]: true } }), (error: Error) => !error.message.includes(key));
   assert.ok(!adapter.normalizeError(new Error(key)).message.includes(key));
+});
+
+test("Flash 2.5 enforces its documented character limit and voice requirement", async () => {
+  const { ctx, calls } = setup();
+  const flash = { ...request, model: "elevenlabs/eleven-flash-v2.5" };
+  await assert.rejects(adapter.submit(ctx, { ...flash, prompt: "a".repeat(40001) }), /limit/);
+  await assert.rejects(adapter.submit(ctx, { ...flash, vendorOptions: {} }), /voice_id/);
+  assert.equal(calls.length, 0);
+  const job = await adapter.submit(ctx, { ...flash, prompt: "a".repeat(40000) });
+  assert.equal((await adapter.poll(ctx, job)).status, "succeeded");
 });

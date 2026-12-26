@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import type { GenerateItem, GenerateResponse } from "../types";
 import { isMultiResponse } from "../types";
 import { postGenerateStream, postVideoGenerateStream } from "../lib/api";
@@ -16,7 +17,7 @@ import { clearFlightAbort, registerFlightAbort } from "./flightAbortRegistry";
 
 function assetGenModel(s: AppState): AppState["imageModel"] | undefined {
   const provider = s.assetGenProvider;
-  if (provider === "grok" || provider === "grok-api") return "grok-imagine-image-2.0";
+  if (providerFacts(provider)?.xai) return "grok-imagine-image-2.0";
   // GPT(oauth/api): reuse the globally selected model only when it is a GPT
   // model. Grok/Gemini models would be rejected by the server with
   // INVALID_IMAGE_MODEL, so fall back to the server default instead.

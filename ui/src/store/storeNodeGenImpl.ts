@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { complexityRequestField, normalizeImageQuality } from "../lib/imageModels";
 import type { ClientNodeId } from "../lib/graph";
 import { postNodeGenerateStream } from "../lib/api";
@@ -219,7 +220,7 @@ export async function runGenerateNodeInPlaceImpl(
       moderation: s.moderation,
       provider: nodeProvider,
       model: nodeModel,
-      ...(nodeProvider === "api" && s.imageToolModel ? { imageToolModel: s.imageToolModel } : {}),
+      ...(providerFacts(nodeProvider)?.imageTools && s.imageToolModel ? { imageToolModel: s.imageToolModel } : {}),
       ...complexityRequestField(nodeProvider, s.imageToolModel, s.complexity),
       reasoningEffort: s.reasoningEffort,
       storyboard: s.storyboardActive || undefined,

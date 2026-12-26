@@ -123,7 +123,7 @@ Two Gemini providers are available:
 
 - **`gemini-api`** — calls the Google Generative Language API directly. Add a `GEMINI_API_KEY` env var, or configure a key via Settings > API Keys. For Vertex AI, add a service account JSON via Settings or the `VERTEX_SERVICE_ACCOUNT_JSON` env var. When both an API key and Vertex credentials are present, Vertex takes priority. Use the auth-mode dropdown in Settings to switch between `apikey` and `vertex`; the choice is saved and restored automatically.
 
-The `gemini-api` provider supports two models: `nano-banana-2` (Gemini 3.1 Flash Image) and `nano-banana-pro` (Gemini 3 Pro Image). The web UI shows aspect-ratio and resolution controls (512px–4K) for `gemini-api`; these are honored only on the direct Gemini API path and are ignored by Vertex AI.
+The `gemini-api` provider supports `nano-banana-2`, `nano-banana-3` and `nano-banana-pro`. Both the Gemini API and Vertex AI receive the selected aspect ratio and resolution. Nano Banana 3 supports 1K, 2K and 4K in these controls.
 
 ### How do I re-authenticate Grok or Codex without restarting?
 

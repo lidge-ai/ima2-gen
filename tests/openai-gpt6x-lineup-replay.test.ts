@@ -32,7 +32,7 @@ describe("route normalization of a replayed legacy model id", { concurrency: fal
       assert.deepEqual({ model: body.model, effort: body.reasoning?.effort }, { model: "gpt-6.2-sol", effort: "low" });
     });
   });
-  for (const [model, effort] of [["gpt-6.1-terra", "none"], ["gpt-6.2-astra", "low"]]) {
+  for (const [model, effort] of [["gpt-6.1-terra", "none"], ["gpt-6.2-astra", "low"], ["gpt-6.3-astra", "low"]]) {
     test(`API ${model} effort`, async () => {
       await harness.run("classic", { upstream }, async (fixture) => {
         const response = await fixture.post({ provider: "api", model, reasoningEffort: "none", prompt: "draw", webSearchEnabled: false });

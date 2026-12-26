@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { readFileSync, existsSync } from "node:fs";
 import { parsePublicOrigins } from "./lib/localAccessPolicy.js";
 export { SSE_STREAM_POLICY } from "./lib/eventsPolicy.js";
+import { getProvider } from "./lib/providers/registry.js";
 import { deriveSupportedImageModels, deriveUnsupportedImageModels } from "./lib/providers/derive.js";
 import { migrateOpenAIImageModel } from "./lib/openaiLegacyModels.js";
 import { normalizeProxyEditsBody } from "./lib/codexBackend/proxyEdits.js";
@@ -31,7 +32,7 @@ export const DEFAULT_SVG_MODEL = "gpt-5.6-luna";
 // 4.6 rewrites prompts in ways that read worse than 4.3 for this planner's job, which
 // is judged by the result rather than a benchmark. 4.6 stays selectable below.
 export const DEFAULT_GROK_PLANNER_MODEL = "grok-4.3";
-export const AGY_PROCESS_POLICY = Object.freeze({ timeoutMs: 360_000, terminateGraceMs: 1000, maxOutputBytes: 1_048_576 });
+export const AGY_PROCESS_POLICY = Object.freeze({ timeoutMs: getProvider("agy").limits.timeoutMs, terminateGraceMs: 1000, maxOutputBytes: 1_048_576 });
 export const AGY_ARTIFACT_POLICY = Object.freeze({ maxBytes: 52_428_800, chunkBytes: 65_536 });
 /** Per-process API admission; streaming frames do not consume request slots. */
 export const API_REQUEST_POLICY = Object.freeze({
@@ -296,7 +297,7 @@ export const config = {
     generationTimeoutMs: pickInt(
       env.IMA2_OAUTH_GENERATION_TIMEOUT_MS,
       fileCfg.oauth?.generationTimeoutMs,
-      400 * 1000,
+      getProvider("oauth").limits.timeoutMs,
     ),
     restartDelayMs: pickInt(env.IMA2_OAUTH_RESTART_DELAY_MS, fileCfg.oauth?.restartDelayMs, 5000),
     // Backoff for per-minute rate limits (HTTP 429 "... per min", "try again in Ns"); usage caps
@@ -462,7 +463,7 @@ export const config = {
     defaultImageModel: pickStr(env.IMA2_GROK_IMAGE_MODEL_DEFAULT, fileCfg.grokProvider?.defaultImageModel, "grok-imagine-image-2.0"),
     // grok-imagine-image-2.0 measured 43-97 s per image; 2k/batch requests run longer,
     // so the image call gets the same generous 300 s ceiling as the planner.
-    generationTimeoutMs: pickInt(env.IMA2_GROK_GENERATION_TIMEOUT_MS, fileCfg.grokProvider?.generationTimeoutMs, 300_000),
+    generationTimeoutMs: pickInt(env.IMA2_GROK_GENERATION_TIMEOUT_MS, fileCfg.grokProvider?.generationTimeoutMs, getProvider("grok").limits.timeoutMs),
     statusTimeoutMs: pickInt(env.IMA2_GROK_STATUS_TIMEOUT_MS, fileCfg.grokProvider?.statusTimeoutMs, 3000),
     defaultVideoModel: pickStr(env.IMA2_GROK_VIDEO_MODEL_DEFAULT, fileCfg.grokProvider?.defaultVideoModel, "grok-imagine-video-1.5"),
     videoStartTimeoutMs: pickInt(env.IMA2_GROK_VIDEO_START_TIMEOUT_MS, fileCfg.grokProvider?.videoStartTimeoutMs, 300_000),
@@ -479,7 +480,7 @@ export const config = {
     region: pickStr(env.IMA2_MINIMAX_REGION, fileCfg.minimaxProvider?.region, "global_en"),
     globalBaseUrl: pickStr(env.IMA2_MINIMAX_GLOBAL_BASE_URL, fileCfg.minimaxProvider?.globalBaseUrl, "https://api.minimax.io/v1"),
     cnBaseUrl: pickStr(env.IMA2_MINIMAX_CN_BASE_URL, fileCfg.minimaxProvider?.cnBaseUrl, "https://api.minimaxi.com/v1"),
-    generationTimeoutMs: pickInt(env.IMA2_MINIMAX_GENERATION_TIMEOUT_MS, fileCfg.minimaxProvider?.generationTimeoutMs, 120_000),
+    generationTimeoutMs: pickInt(env.IMA2_MINIMAX_GENERATION_TIMEOUT_MS, fileCfg.minimaxProvider?.generationTimeoutMs, getProvider("minimax").limits.timeoutMs),
   },
   // Direct NovelAI image-generation provider. Generation lives on the image
   // host; account/subscription and key validation live on the api host, so a
@@ -489,7 +490,7 @@ export const config = {
     baseUrl: pickStr(env.IMA2_NAI_BASE_URL, fileCfg.naiProvider?.baseUrl, "https://image.novelai.net"),
     // Same host as generation: NovelAI migrated /user/* onto the image host.
     accountBaseUrl: pickStr(env.IMA2_NAI_ACCOUNT_BASE_URL, fileCfg.naiProvider?.accountBaseUrl, "https://image.novelai.net"),
-    generationTimeoutMs: pickInt(env.IMA2_NAI_GENERATION_TIMEOUT_MS, fileCfg.naiProvider?.generationTimeoutMs, 180_000),
+    generationTimeoutMs: pickInt(env.IMA2_NAI_GENERATION_TIMEOUT_MS, fileCfg.naiProvider?.generationTimeoutMs, getProvider("nai").limits.timeoutMs),
     // 23 matches the reference client's V4.5/V5 preset and stays under the
     // Opus free-tier ceiling of 28 steps.
     defaultSteps: pickInt(env.IMA2_NAI_DEFAULT_STEPS, fileCfg.naiProvider?.defaultSteps, 23),
@@ -557,7 +558,7 @@ export const config = {
     generationTimeoutMs: pickPositiveInt(
       env.IMA2_COMFY_GENERATION_TIMEOUT_MS,
       fileCfg.comfy?.generationTimeoutMs,
-      1_800_000,
+      getProvider("comfy").limits.timeoutMs,
     ),
     maxDownloadBytes: pickPositiveInt(
       env.IMA2_COMFY_MAX_DOWNLOAD_BYTES,
