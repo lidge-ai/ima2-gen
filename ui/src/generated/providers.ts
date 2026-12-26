@@ -235,7 +235,8 @@ export const PROVIDER_MODELS = {
       "gpt-6-luna",
       "gpt-6.1-terra",
       "gpt-6.2-sol",
-      "gpt-6.2-astra"
+      "gpt-6.2-astra",
+      "gpt-6.3-astra"
     ],
     "video": []
   },
@@ -244,7 +245,8 @@ export const PROVIDER_MODELS = {
       "gpt-6-luna",
       "gpt-6.1-terra",
       "gpt-6.2-sol",
-      "gpt-6.2-astra"
+      "gpt-6.2-astra",
+      "gpt-6.3-astra"
     ],
     "video": []
   },
@@ -284,7 +286,8 @@ export const PROVIDER_MODELS = {
   "gemini-api": {
     "image": [
       "nano-banana-2",
-      "nano-banana-pro"
+      "nano-banana-pro",
+      "nano-banana-3"
     ],
     "video": []
   },
@@ -323,10 +326,12 @@ export const IMAGE_MODEL_IDS = [
   "gpt-6.1-terra",
   "gpt-6.2-sol",
   "gpt-6.2-astra",
+  "gpt-6.3-astra",
   "grok-imagine-image-2.0",
   "grok-imagine-image",
   "nano-banana-2",
   "nano-banana-pro",
+  "nano-banana-3",
   "openai/gpt-image-2/text-to-image",
   "openai/gpt-image-2/edit",
   "image-01",

@@ -29,11 +29,11 @@ function modelCatalog(state: J6CatalogState, composer = false): { ok: true; lane
   if (state.mode === "key-missing") return { ok: true, lanes: { oauth: lane(["gpt-6-luna"]), comfy: { status: "key-missing", models } } };
   if (state.mode === "disconnected") return { ok: true, lanes: { oauth: lane(["gpt-6-luna"]), comfy: { status: "disconnected", models } } };
   return { ok: true, lanes: {
-    oauth: lane(["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]),
-    api: lane(["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]),
+    oauth: lane(["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]),
+    api: lane(["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]),
     grok: lane(["grok-imagine-image-2.0", "grok-imagine-image"], ["grok-imagine-video-1.5"]),
     "grok-api": lane(["grok-imagine-image-2.0", "grok-imagine-image"], ["grok-imagine-video-1.5"]),
-    "gemini-api": lane(["nano-banana-pro", "nano-banana-2"]),
+    "gemini-api": lane(["nano-banana-pro", "nano-banana-2", "nano-banana-3"]),
     ...(composer ? { nai: lane(["nai-diffusion-5-full"]), minimax: lane(["image-01"]) } : {}),
     comfy: { status: state.mode === "offline" ? "disconnected" : "ready", models },
   } };

@@ -110,7 +110,7 @@ ima2 serve
 
 - **`gemini-api`**——稱為Google生成語言API直接地。添加一個`GEMINI_API_KEY`env var，或透過設定 > 配置金鑰API鑰匙。為了Vertex AI,新增服務帳號JSON透過設定或`VERTEX_SERVICE_ACCOUNT_JSON`環境變數。當兩者都APIkey 和 Vertex 憑證均存在，Vertex 優先。使用“設定”中的身份驗證模式下拉式選單在`apikey`和`vertex`;該選擇會自動儲存並恢復。
 
-這`gemini-api`提供者支援兩種模型：`nano-banana-2` (Gemini3.1 Flash 影像）和`nano-banana-pro` (Gemini3 專業圖像）。網路UI顯示寬高比和解析度控制 (512px–4K)`gemini-api`;這些僅在直接上受到尊重Gemini API路徑並被忽略Vertex AI.
+`gemini-api` 支援 `nano-banana-2`、`nano-banana-3` 和 `nano-banana-pro`。Nano Banana 3 可選 1K、2K 或 4K。Gemini API 與 Vertex AI 都支援調整長寬比和解析度。
 
 ### 如何重新驗證Grok或者Codex無需重新啟動？
 

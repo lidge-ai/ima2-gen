@@ -1,5 +1,6 @@
 import { getProvider } from "../registry.js";
 import { thrownFields, type CodedError } from "../../errInfo.js";
+import { geminiParams } from "../../geminiImageSizing.js";
 import { logEvent } from "../../logger.js";
 import type { RuntimeContext } from "../../runtimeContext.js";
 import { detectImageMimeFromB64 } from "../../refs.js";
@@ -22,6 +23,7 @@ interface GeminiApiRefDetail {
 
 const MODEL_ID_MAP: Record<string, string> = {
   "nano-banana-2": "gemini-3.1-flash-image",
+  "nano-banana-3": "gemini-nano-banana-3",
   "nano-banana-pro": "gemini-3-pro-image",
 };
 
@@ -53,29 +55,6 @@ function toV1BetaImageFormat(params: { aspectRatio: string; imageSize: string })
   if (!aspect) throw new Error(`gemini-api: no v1beta aspect enum for ${params.aspectRatio}`);
   if (!size) throw new Error(`gemini-api: no v1beta image-size enum for ${params.imageSize}`);
   return { aspect_ratio: aspect, image_size: size };
-}
-
-function parseGeminiImageParams(size?: string): { aspectRatio: string; imageSize: string } {
-  if (!size || size === "auto" || size === "1024x1024") return { aspectRatio: "1:1", imageSize: "1K" };
-  const match = size.match(/^(\d+)x(\d+)$/);
-  if (!match) return { aspectRatio: "1:1", imageSize: "1K" };
-  const w = Number(match[1]);
-  const h = Number(match[2]);
-  const ratio = w / h;
-  const ratioMap: Array<[string, number]> = [
-    ["1:1", 1], ["2:3", 2/3], ["3:2", 3/2], ["3:4", 3/4], ["4:3", 4/3],
-    ["4:5", 4/5], ["5:4", 5/4], ["9:16", 9/16], ["16:9", 16/9], ["21:9", 21/9],
-    ["1:8", 1/8], ["8:1", 8], ["1:4", 1/4], ["4:1", 4],
-  ];
-  let bestLabel = "1:1";
-  let bestDist = Infinity;
-  for (const [label, val] of ratioMap) {
-    const dist = Math.abs(ratio - val);
-    if (dist < bestDist) { bestDist = dist; bestLabel = label; }
-  }
-  const maxDim = Math.max(w, h);
-  const imageSize = maxDim <= 512 ? "512" : maxDim <= 1024 ? "1K" : maxDim <= 2048 ? "2K" : "4K";
-  return { aspectRatio: bestLabel, imageSize };
 }
 
 function geminiApiError(message: string, status: number, code: string): Error {
@@ -150,7 +129,10 @@ export async function generateViaGeminiApi(
 
   // size "auto" → omit image config entirely so the model decides ratio/size
   const isAutoSize = !options.size || options.size === "auto";
-  const imageParams = isAutoSize ? null : parseGeminiImageParams(options.size);
+  const settings = isAutoSize ? null : geminiParams(options.size!, apiModelId);
+  const imageParams = settings && { aspectRatio: settings.ratio, imageSize: settings.res };
+  if (apiModelId === "gemini-nano-banana-3" && imageParams?.imageSize === "512")
+    throw geminiApiError("Nano Banana 3 requires at least 1K", 400, "GEMINI_API_BAD_REQUEST");
   // Vertex AI rejects responseFormat; it expects imageConfig directly under
   // generationConfig (camelCase). Public API uses response_format.image (snake_case).
   const generationConfig: Record<string, unknown> = useVertex

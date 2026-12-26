@@ -126,7 +126,7 @@ export function buildIma2Capabilities({
         supported: toArray(appConfig.imageModels.valid),
         unsupported: toArray(appConfig.imageModels.unsupported),
         grokSupported: ["grok-imagine-image-2.0", "grok-imagine-image"],
-        geminiSupported: ["nano-banana-2", "nano-banana-pro"],
+        geminiSupported: [...deriveModels("gemini-api", "image")],
         atlasCloudSupported: ["openai/gpt-image-2/text-to-image", "openai/gpt-image-2/edit"],
         minimaxSupported: [...deriveModels("minimax", "image")],
         naiSupported: ["nai-diffusion-5-full", "nai-diffusion-5-curated", "nai-diffusion-4-5-full", "nai-diffusion-4-5-curated"],

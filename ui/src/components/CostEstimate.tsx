@@ -9,20 +9,20 @@ export function CostEstimate() {
   const quality = useAppStore((s) => s.quality);
   const multimode = useAppStore((s) => s.multimode);
   const multimodeMaxImages = useAppStore((s) => s.multimodeMaxImages);
-  const getResolvedSize = useAppStore((s) => s.getResolvedSize);
-  const size = getResolvedSize();
+  const size = useAppStore((s) => s.getResolvedSize());
 
   const imageModel = useAppStore((s) => s.imageModel);
   const imageToolModel = useAppStore((s) => s.imageToolModel);
   const free = providerFacts(provider)?.subscription;
   const cost = estimateCost(quality, size, provider, imageModel);
+  const digits = provider === "gemini-api" && imageModel === "nano-banana-3" ? 4 : 3;
   const label = providerFacts(provider)?.imageTools && imageToolModel
     ? t("imageToolModel.costUnavailable")
     : free
     ? t("cost.free")
     : multimode
-      ? t("cost.multimodeApprox", { amount: (cost * multimodeMaxImages).toFixed(3), count: multimodeMaxImages })
-      : t("cost.approx", { amount: cost.toFixed(3) });
+      ? t("cost.multimodeApprox", { amount: (cost * multimodeMaxImages).toFixed(digits), count: multimodeMaxImages })
+      : t("cost.approx", { amount: cost.toFixed(digits) });
   const color = free ? "var(--green)" : undefined;
 
   return (

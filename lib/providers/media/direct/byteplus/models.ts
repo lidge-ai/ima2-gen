@@ -32,10 +32,10 @@ function perSecond(rows: ReadonlyArray<readonly [string, number]>): MediaPrice[]
  * [resolution, without video input, with video input]. Tokens = (input video s + output s) x output
  * width x height x frame rate / 1024; inputs with video have a per-resolution minimum (same page).
  */
-function perToken(rows: ReadonlyArray<readonly [string, number, number]>): MediaPrice[] {
+function perToken(rows: ReadonlyArray<readonly [string, number, number]>, checkedAt = CHECKED): MediaPrice[] {
   return rows.flatMap(([resolution, noVideoIn, videoIn]): MediaPrice[] => [
-    { unit: "1k-tokens", usd: noVideoIn / 1000, variant: "no-video-in " + resolution, source: PRICE_SOURCE, checkedAt: CHECKED },
-    { unit: "1k-tokens", usd: videoIn / 1000, variant: "video-in " + resolution, source: PRICE_SOURCE, checkedAt: CHECKED },
+    { unit: "1k-tokens", usd: noVideoIn / 1000, variant: "no-video-in " + resolution, source: PRICE_SOURCE, checkedAt },
+    { unit: "1k-tokens", usd: videoIn / 1000, variant: "video-in " + resolution, source: PRICE_SOURCE, checkedAt },
   ]);
 }
 
@@ -50,7 +50,7 @@ function perImage(rows: ReadonlyArray<readonly [string, number]>): MediaPrice[] 
 }
 
 /** Seedance generation family; drives which request fields the API accepts. */
-export type SeedanceFamily = "2.5" | "2.0";
+export type SeedanceFamily = "2.6" | "2.5" | "2.0";
 
 export interface SeedanceLimits {
   family: SeedanceFamily;
@@ -86,19 +86,19 @@ function seedance(
     kind: "video",
     tasks: ["text-to-video", "image-to-video", "reference-to-video", "video-to-video", "video-extend"],
     params: {
-      durationsSec: family === "2.5" ? range(4, 30) : range(4, 15),
+      durationsSec: family === "2.0" ? range(4, 15) : range(4, 30),
       resolutions: limits.resolutions,
       aspectRatios: VIDEO_RATIOS,
       maxReferenceImages: limits.images,
       maxReferenceVideos: limits.videos,
       nativeAudio: true,
-      // 2.5 keeps the source's ratio for an edit or extension, and an edit keeps its length too.
+      // 2.5 and 2.6 keep the source's ratio for an edit or extension, and an edit keeps its length too.
       inputs: [
-        { role: "source-video", min: 1, max: 1, tasks: ["video-to-video"], ...(family === "2.5" ? { billedLength: true } : {}) },
+        { role: "source-video", min: 1, max: 1, tasks: ["video-to-video"], ...(family !== "2.0" ? { billedLength: true } : {}) },
         { role: "source-video", min: 1, max: 1, tasks: ["video-extend"] },
       ],
       taskFields:
-        family === "2.5"
+        family !== "2.0"
           ? { "video-to-video": { accepts: ["prompt", "resolution", "audio"] }, "video-extend": { accepts: ["prompt", "durationSec", "resolution", "audio"] } }
           : {
               "video-to-video": { accepts: ["prompt", "durationSec", "resolution", "aspectRatio", "audio"] },
@@ -145,6 +145,8 @@ const S55_PRICES = perImage([
 ]);
 
 export const SEEDANCE_LIMITS: Readonly<Record<string, SeedanceLimits>> = {
+  "dreamina-seedance-2-6-261215": { family: "2.6", maxReferenceAudios: 10 },
+  "dreamina-seedance-2-6-flash-261215": { family: "2.6", maxReferenceAudios: 5 },
   "dreamina-seedance-2-5-260628": { family: "2.5", maxReferenceAudios: 10 },
   "dreamina-seedance-2-5-flash-261115": { family: "2.5", maxReferenceAudios: 5 },
   "dreamina-seedance-2-0-260128": { family: "2.0", maxReferenceAudios: 3 },
@@ -186,6 +188,22 @@ export const SEEDREAM_TRAITS: Readonly<Record<string, SeedreamTraits>> = {
 };
 
 export const MODELS: readonly MediaModelSpec[] = [
+  seedance(
+    "bytedance/seedance-2.6",
+    "dreamina-seedance-2-6-261215",
+    "Seedance 2.6",
+    "2.6",
+    { resolutions: ["720p", "1080p", "4k"], images: 30, videos: 10 },
+    perToken([["720p", 11.7, 7], ["1080p", 12.8, 7.7], ["4k", 5.2, 3.2]], "2026-12-26"),
+  ),
+  seedance(
+    "bytedance/seedance-2.6-flash",
+    "dreamina-seedance-2-6-flash-261215",
+    "Seedance 2.6 Flash",
+    "2.6",
+    { resolutions: ["720p", "1080p"], images: 10, videos: 5 },
+    perToken([["720p", 4.7, 2.8], ["1080p", 4.2, 2.5]], "2026-12-26"),
+  ),
   seedance(
     "bytedance/seedance-2.5",
     "dreamina-seedance-2-5-260628",

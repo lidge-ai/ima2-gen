@@ -40,6 +40,15 @@ test("text-to-image posts an interaction with the Gemini key and response_format
   assert.equal((await adapter.poll(f.ctx, job)).status, "failed", "a parked result is handed out once");
 });
 
+test("Nano Banana 3 sends the documented model ID and supports 8K", async () => {
+  const f = fake([{ body: done() }]);
+  await adapter.submit(f.ctx, { ...base, model: "google/nano-banana-3", resolution: "8K" });
+  assert.deepEqual(JSON.parse(String(f.calls[0]!.init.body)), {
+    model: "gemini-nano-banana-3", input: [{ type: "text", text: "a lighthouse at dusk" }],
+    response_format: { type: "image", image_size: "8K" },
+  });
+});
+
 test("image-to-image sends the source first, then references, then the prompt", async () => {
   const f = fake([{ body: done() }]);
   await adapter.submit(f.ctx, { ...base, model: "google/nano-banana-pro", task: "image-to-image",
@@ -98,4 +107,16 @@ test("HTTP errors are classified without the key; validateKey is a free model li
   assert.deepEqual(await adapter.validateKey(ok.ctx), { ok: true });
   assert.equal(ok.calls[0]!.url, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1");
   assert.equal((await adapter.validateKey(ok.ctx)).ok, false);
+});
+
+test("Nano Banana 3 edit accepts 14 images but rejects 15 and unsupported tiers locally", async () => {
+  const f = fake([{ body: done() }]);
+  const edit: MediaSubmitRequest = { ...base, model: "google/nano-banana-3", task: "image-to-image",
+    inputs: [png("source-image", 0), ...Array.from({ length: 13 }, (_, i) => png("reference-image", i + 1))] };
+  await assert.rejects(adapter.submit(f.ctx, { ...edit, inputs: [...edit.inputs, png("reference-image", 14)] }), /14/);
+  await assert.rejects(adapter.submit(f.ctx, { ...edit, resolution: "512" }));
+  assert.equal(f.calls.length, 0);
+  const state = await adapter.poll(f.ctx, await adapter.submit(f.ctx, edit));
+  assert.equal(state.status, "succeeded");
+  assert.equal(JSON.parse(String(f.calls[0]!.init.body)).input.length, 15);
 });

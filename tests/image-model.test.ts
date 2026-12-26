@@ -10,7 +10,7 @@ describe("image model normalization", () => {
   });
 
   it("accepts the GPT-6.x lineup on GPT OAuth", () => {
-    for (const model of ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]) {
+    for (const model of ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]) {
       assert.deepEqual(normalizeImageModel({}, model), { model });
     }
   });

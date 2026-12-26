@@ -89,7 +89,7 @@ test("config exposes default shape", () => {
   assert.equal(c.grokProvider.plannerModel, "grok-4.3");
   assert.equal(c.grokProvider.defaultImageModel, "grok-imagine-image-2.0");
   assert.equal(c.grokProvider.defaultVideoModel, "grok-imagine-video-1.5");
-  assert.deepEqual(c.imageModels.valid.sort(), ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol"].sort());
+  assert.deepEqual(c.imageModels.valid.sort(), ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"].sort());
   assert.deepEqual(c.imageModels.unsupported, []);
   assert.equal(c.features.cardNews, false);
   assert.equal(c.cardNewsPlanner.enabled, true);

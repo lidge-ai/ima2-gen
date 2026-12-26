@@ -1,5 +1,6 @@
 import { providerFacts } from "../generated/providers";
 import type { Quality } from "../types";
+import { geminiParams } from "../../../lib/geminiImageSizing.js";
 
 // Rough cost-per-image for gpt-image-2 sizes (preset-based estimate).
 // Size auto/custom fall back to the nearest keyed size or 1024².
@@ -68,18 +69,13 @@ const GEMINI_PRO_COST: Record<string, number> = {
   "4K": 0.240,
 };
 
-function geminiResTier(maxDim: number): string {
-  if (maxDim <= 512) return "512";
-  if (maxDim <= 1024) return "1K";
-  if (maxDim <= 2048) return "2K";
-  return "4K";
-}
-
 export function estimateGeminiApiCost(size: string, model?: string | null): number {
-  const match = size.match(/^(\d+)x(\d+)$/);
-  if (!match) return 0.003;
-  const maxDim = Math.max(Number(match[1]), Number(match[2]));
-  const tier = geminiResTier(maxDim);
+  const tier = geminiParams(size, model).res;
+  if (model === "nano-banana-3") {
+    // Standard image output only. Input and thinking tokens are billed separately.
+    return tier === "4K" ? 0.113 : tier === "2K" ? 0.0504 : 0.0336;
+  }
+  if (!/^\d+x\d+$/.test(size)) return 0.003;
   const isPro = model === "nano-banana-pro";
   const costMap = isPro ? GEMINI_PRO_COST : GEMINI_FLASH_COST;
   return costMap[tier] ?? costMap["1K"] ?? 0.003;
