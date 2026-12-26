@@ -77,6 +77,10 @@ jobs:
         run: npm install -g npm@11.18.0
       - name: Enforce the new blob budget
         run: node scripts/check-new-blob-budget.mjs --base HEAD^1
+      - name: Validate root lockfile peer graph
+        run: npm ls --all --package-lock-only
+      - name: Validate UI lockfile peer graph
+        run: npm --prefix ui ls --all --package-lock-only
       - name: Install root deps
         run: npm ci
       - name: Install ui deps
@@ -107,13 +111,11 @@ jobs:
       # ui/dist has to already exist or the measurement reads far too small.
       - name: Enforce the npm package size budget
         run: node scripts/collect-package-metrics.mjs package
-      # The full suite stays in the fast gate: it takes about 3 minutes on
-      # Ubuntu (measured 2026-09-27), less than the frontend job, so a split would
-      # not shorten the gate. What the fast gate drops is the Windows lane and the two
-      # package smokes, which cost 573s of the 831s Windows job.
+      # #555 took 304.589s on Ubuntu. Keep a bounded step inside the 30m job
+      # with room for runner variance and the complete test inventory.
       - name: Run tests
         run: npm test
-        timeout-minutes: 5
+        timeout-minutes: 10
       - name: Lint package.json
         run: npm run lint:pkg
 

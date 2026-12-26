@@ -53,8 +53,7 @@
           program = lib.getExe ima2-gen;
         };
 
-        # `nix flake check` runs the suite (same derivation as
-        # `nix build .#ima2-gen.tests`).
+        # `bash nix/check.sh` includes the Git history the suite verifies.
         checks.tests = ima2-gen.tests;
 
         devShells.default = pkgs.mkShell {

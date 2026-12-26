@@ -447,6 +447,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/card-news-smoke.test.ts`
 - `tests/card-news-visible-text-language-contract.test.ts`
 - `tests/character-binding-ui-contract.test.ts`
+- `tests/ci-environment.test.ts`
 - `tests/ci-windows-candidate.test.ts`
 - `tests/cli-capabilities-contract.test.ts`
 - `tests/cli-character-contract.test.ts`
