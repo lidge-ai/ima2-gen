@@ -42,7 +42,8 @@ export function guiDomain(): string {
 
 export const defaultRunner: Runner = (cmd, args) => {
   try {
-    const stdout = execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const timeout = cmd === "powershell.exe" || cmd === "schtasks.exe" ? 10_000 : undefined;
+    const stdout = execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout });
     return { ok: true, stdout, stderr: "" };
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string; message?: string };

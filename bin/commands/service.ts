@@ -24,7 +24,7 @@ import {
   type ManagerState,
   type RunResult,
 } from "../lib/serviceManager.js";
-import { checkedTask, deleteTask, endTask, registerTask, removeWindowsArtifacts, runTask } from "../lib/serviceWindows.js";
+import { checkedTask, deleteTask, registerTask, removeWindowsArtifacts, runTask, stopWindowsTask } from "../lib/serviceWindows.js";
 import {
   corroborateByStartTime,
   escalateKill,
@@ -237,7 +237,8 @@ function describeTask(m: ManagerState): string {
  * `ima2 stop` (audit blocker 2): graceful admin-API first, identity-verified
  * signals second, and NEVER a signal to a pid we cannot corroborate.
  */
-async function stopLiveServer(entry = readAdvertise()): Promise<void> {
+async function stopLiveServer(): Promise<void> {
+  const entry = readAdvertise();
   if (!entry?.pid) return;
   const pid = Number(entry.pid);
   if (!isProcessAlive(pid)) {
@@ -273,7 +274,7 @@ function refuseOtherServer(ownedPid: number | null = null): void {
 
 async function install(): Promise<void> {
   const windows = process.platform === "win32";
-  const replace = windows && await stopWindowsTask();
+  const replace = windows && await stopWindowsTask(configDir(), advertisePath());
   if (windows) refuseOtherServer();
   else await stopLiveServer();
   const ok = process.platform === "darwin" ? await macInstall() : windows ? winInstall(replace) : linuxInstall();
@@ -304,7 +305,7 @@ async function uninstall(): Promise<void> {
     try { unlinkSync(unitPath()); } catch { /* absent is fine */ }
     run("systemctl", ["--user", "daemon-reload"]);
   } else if (process.platform === "win32") {
-    if (await stopWindowsTask()) deleteTask();
+    if (await stopWindowsTask(configDir(), advertisePath())) deleteTask();
     else removeWindowsArtifacts();
   }
   try { unlinkSync(stateFile()); } catch { /* absent is fine */ }
@@ -342,27 +343,11 @@ async function start(): Promise<void> {
   console.log(health.ok ? `\n  Service started — ${health.entry?.url}\n` : "\n  Start issued; server not answering yet. See 'ima2 service logs'.\n");
 }
 
-/** End the loop first. Only its own advertised child may be stopped. */
-async function stopWindowsTask(): Promise<boolean> {
-  const task = checkedTask(configDir());
-  if (task.state === "absent") return false;
-  if (!task.active) return true;
-  const entry = readAdvertise();
-  if (task.pid && Number(entry?.pid) !== task.pid) throw new Error("Cannot confirm the Windows service PID.");
-  const result = endTask();
-  if (!result.ok) throw new Error("schtasks /End failed: " + (result.stderr || result.stdout || "unknown error").trim());
-  if (task.pid) {
-    await stopLiveServer(entry);
-    if (isProcessAlive(task.pid)) throw new Error("The Windows service process is still running.");
-  }
-  return true;
-}
-
 /** Stop the manager for the CLI and desktop takeover. Windows also needs to stop its child. */
 export async function stopServiceManager(): Promise<{ ok: boolean; message: string }> {
   if (process.platform === "win32") {
     try {
-      if (!await stopWindowsTask()) return { ok: false, message: "No Windows service is registered." };
+      if (!await stopWindowsTask(configDir(), advertisePath())) return { ok: false, message: "No Windows service is registered." };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
