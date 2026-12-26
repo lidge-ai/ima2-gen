@@ -277,14 +277,15 @@ function recordFinishedJob(job: InflightJob, options: FinishJobOptions, finished
   return true;
 }
 
-export function finishJob(requestId: string | null | undefined, options: FinishJobOptions = {}) {
-  if (!requestId) return;
+export function finishJob(requestId: string | null | undefined, options: FinishJobOptions = {}): boolean {
+  if (!requestId) return false;
   ensureTerminalJobsRestored();
   const j = getJob(requestId);
   const finishedAt = Date.now();
   const forcedTerminal = isJobCanceled(requestId) || isJobTrackingExpired(requestId);
+  if (options.owner && (!j || forcedTerminal)) return false;
   if (j && !forcedTerminal) {
-    if (!recordFinishedJob(j, options, finishedAt)) return;
+    if (!recordFinishedJob(j, options, finishedAt)) return false;
   } else if (options.canceled && !terminalJobs.has(requestId)) {
     const tombstone: TerminalJob = {
       requestId,
@@ -307,6 +308,7 @@ export function finishJob(requestId: string | null | undefined, options: FinishJ
   abortControllers.delete(requestId);
   controllerRegisteredAt.delete(requestId);
   reapTerminalJobs();
+  return true;
 }
 
 export function reapTerminalJobs(now = Date.now()) {

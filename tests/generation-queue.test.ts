@@ -1,6 +1,6 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,11 +14,13 @@ const { resumeDelivery } = await import("../lib/jobs/recovery.js");
 const { default: express } = await import("express");
 const drain = await import("../lib/jobs/drain.js");
 const { encodeDelivery } = await import("../lib/jobs/replayBody.js");
-const { writeFileSync } = await import("node:fs");
 const refs = await import("../lib/mcpTempReferenceStore.js");
+const { registerMcpMediaRoutes } = await import("../routes/mcpMedia.js");
+const { subscribe } = await import("../lib/eventBus.js");
+const { readTerminalJob } = await import("../lib/jobs/terminalStore.js");
 
 beforeEach(() => jobs._resetForTests());
-after(() => { db.closeDb(); rmSync(dir, { recursive: true, force: true }); });
+after(() => { db.closeDb(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
 const prompt = "a".repeat(3100);
 const body = { prompt, async: true, apiKey: "ignored", unknown: "private", references: ["a".repeat(5000)] };
@@ -63,6 +65,56 @@ test("pending rows survive stale cleanup, renew, and only one owner can dispatch
   assert.equal(jobs.listTerminalJobs()[0].status, "canceled");
   assert.equal(queue.claimNext(Date.now() + 3600_000), undefined);
 });
+
+for (const outcome of ["done", "error", "done-after-recovery"]) {
+  test(`stale MCP ${outcome} cannot settle or publish after another server claims the lease`, async (t) => {
+    const requestId = `mcp-stale-${outcome}`;
+    const app = express();
+    const generatedDir = join(dir, "generated");
+    mkdirSync(generatedDir, { recursive: true });
+    const tempPath = join(dir, `${requestId}.png`);
+    writeFileSync(tempPath, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"));
+    let replacement: ReturnType<typeof queue.claimNext>;
+    const events: string[] = [];
+    t.after(subscribe(ev => {
+      if (ev.jobId === requestId && (ev.event === "done" || ev.event === "error")) events.push(ev.event);
+    }));
+    registerMcpMediaRoutes(app, {
+      config: { storage: { generatedDir } },
+      mcpConnectionManager: { status: () => ({ state: "connected" }) } as never,
+    }, {
+      execute: async () => ({ taskId: "task-A", outputUrls: ["https://example.invalid/out.png"] }),
+      download: async (url) => {
+        // B takes the expired lease while A is still downloading the provider result.
+        replacement = queue.claimNext(Date.now() + 60_000);
+        if (outcome === "error") throw new Error("DOWNLOAD_FAILED");
+        if (outcome === "done-after-recovery" && replacement) await resumeDelivery(app, replacement);
+        return { tempPath, contentType: "image/png", bytes: 68, sanitizedUrl: url,
+          cleanup: async () => rmSync(tempPath) };
+      },
+    });
+    const started = jobs.startJob({ requestId, kind: "mcp-image", delivery: {
+      body: { prompt: "fox", kind: "image" }, provider: "runway" } });
+    assert.ok(started?.ok && started.owner);
+    queue.releaseDeliveries();
+    const serverA = queue.claimNext();
+    assert.ok(serverA);
+    await resumeDelivery(app, serverA);
+    assert.ok(replacement && replacement.request_id === requestId && replacement.dispatched);
+    assert.notEqual(replacement.owner_id, serverA.owner_id);
+    if (outcome !== "error") assert.equal(existsSync(tempPath), false);
+    if (outcome !== "done-after-recovery") {
+      assert.equal(queue.ownsClaim(requestId, replacement.owner_id), true);
+      assert.equal(jobs.listJobs().length, 1);
+      assert.equal(readTerminalJob(requestId, 0), null);
+      assert.deepEqual(events, []);
+      await resumeDelivery(app, replacement);
+    }
+    assert.equal(readTerminalJob(requestId, 0)?.errorCode, "GENERATION_OUTCOME_UNKNOWN");
+    assert.equal(jobs.listJobs().length, 0);
+    assert.deepEqual(events, ["error"]);
+  });
+}
 
 test("terminal write failure rolls back queue transition, reference release and inflight deletion", async () => {
   const filename = "tmpref_0123456789abcdef_1.png";

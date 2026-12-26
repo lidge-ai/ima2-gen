@@ -491,17 +491,21 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
     }
     if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
       .json({ requestId, idempotentReplay: true, state: started.state, code: started.errorCode });
-    const owner = started?.ok ? started.owner : undefined;
+    if (!started?.ok || !started.owner) {
+      return res.status(500).json({ error: { code: "MCP_GENERATION_LEASE_MISSING", message: "generation lease was not assigned" } });
+    }
+    const owner = started.owner;
     res.status(202).json({ ok: true, requestId, provider: adapter.provider, kind });
     startDelivery(requestId, owner);
     beforeDispatch(requestId, owner);
 
     const abort = new AbortController();
     registerJobAbortController(requestId, abort);
-    void runMcpMediaJob({
+    // The HTTP response is already sent. Recovery awaits the same job through settlement.
+    return runMcpMediaJob({
       ctx, deps, adapter, requestId, kind, prompt, model, ratio, parameters, startFrameUrl,
       localStartFramePath, localEndFramePath, localReferences, localReferenceVideoPath,
-      parentFilename, endFrameParentFilename, characterElementId, signal: abort.signal,
+      parentFilename, endFrameParentFilename, characterElementId, owner, signal: abort.signal,
     });
   }));
 
@@ -526,9 +530,10 @@ async function runMcpMediaJob(input: {
   parentFilename?: string | null;
   endFrameParentFilename?: string | null;
   characterElementId?: string | null;
+  owner: string;
   signal: AbortSignal;
 }): Promise<void> {
-  const { ctx, deps, adapter, requestId, kind, prompt, signal } = input;
+  const { ctx, deps, adapter, requestId, kind, prompt, owner, signal } = input;
   const manager = ctx.mcpConnectionManager!;
   let taskId: string | null = null;
   try {
@@ -619,7 +624,7 @@ async function runMcpMediaJob(input: {
         : []),
     ];
     await commitMediaResult({
-      ctx, deps, requestId, kind,
+      ctx, deps, requestId, kind, owner,
       tempPath: download.tempPath,
       cleanup: download.cleanup,
       ext: extensionFor(kind, download.contentType, generatedUrl),
@@ -642,7 +647,7 @@ async function runMcpMediaJob(input: {
     void logMcpJobError(ctx.config.storage.generatedDir, {
       requestId, provider: adapter.provider, ...(taskId ? { taskId } : {}),
     }, error);
-    finishJob(requestId, { status: "error", errorCode: code });
+    if (!finishJob(requestId, { owner, status: "error", errorCode: code })) return;
     publishJobEvent(requestId, "error", { code, message: "MCP media generation failed", ...errorEnvelopeFields(error) });
   }
 }

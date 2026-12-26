@@ -17,6 +17,7 @@ export interface CommitMediaResultInput {
   ctx: ReturnType<typeof requireRuntimeContext>;
   deps: { writeSidecar: typeof atomicWriteJson };
   requestId: string;
+  owner?: string;
   kind: "image" | "video";
   tempPath: string;
   cleanup: () => Promise<void>;
@@ -42,7 +43,8 @@ export async function commitMediaResult(input: CommitMediaResultInput): Promise<
   if (kind === "video") await generateVideoThumbnail(filePath).catch(() => undefined);
   else await generateImageThumbnail(filePath).catch(() => undefined);
   invalidateHistoryIndex();
-  finishJob(requestId, { status: TERMINAL_SUCCESS, meta: { filename } });
+  // Keep downloaded media available for recovery, but only the winning lease can announce it.
+  if (!finishJob(requestId, { owner: input.owner, status: TERMINAL_SUCCESS, meta: { filename } })) return filename;
   publishJobEvent(requestId, "done", {
     requestId, filename,
     url: `/generated/${encodeURIComponent(filename)}`,
