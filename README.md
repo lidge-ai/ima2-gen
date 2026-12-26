@@ -252,6 +252,7 @@ ima2 skill install --tmp        # install to a temp dir (fallback)
 | `comfy` | Local ComfyUI | ✓ | ✓ | Registered image and video workflows |
 | `atlascloud` | AtlasCloud API key | ✓ | | `openai/gpt-image-2` text-to-image and edit |
 | `minimax` | MiniMax API key | ✓ | | `image-01`, `image-01-live` |
+| `imagineart` | `IMAGINE_API_KEY` | ✓ | | `imagineart-2.0` text-to-image |
 | `runway`, `higgsfield` | MCP connection | ✓ | ✓ | Separate MCP-backed integrations |
 
 GPT OAuth and API-key lanes both offer `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra`, with `gpt-6-luna` as the default and aliases `luna`, `terra`, `sol`, and `astra`. The chosen model plans the image and `gpt-image-2` draws it. Saved older IDs (`gpt-6-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-5.6-*`, `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`) migrate to their corresponding tier on the same lane; the map is in `lib/openaiLegacyModels.ts`. The app also exposes quality (`low`, `medium`, `high`) and moderation (`auto`, `low`) controls.
