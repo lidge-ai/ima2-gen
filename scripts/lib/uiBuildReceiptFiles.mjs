@@ -16,6 +16,7 @@ export const SOURCE_FILES = [
   "scripts/write-ui-build-receipt.mjs", "scripts/lib/uiBuildReceipt.mjs",
   "scripts/lib/uiBuildReceipt.d.mts", "scripts/lib/uiBuildReceiptSchema.mjs",
   "scripts/lib/uiBuildReceiptFiles.mjs", "scripts/lib/uiBuildReceiptTransaction.mjs",
+  "lib/geminiImageSizing.ts", "lib/geminiImageSizing.js",
   "lib/presetCompiler.ts", "lib/presetCompiler.js", "lib/videoMotionPresets.ts",
   "lib/videoMotionPresets.js", "presets/camera-motion.json", "presets/style.json", "presets/lighting.json",
 ];

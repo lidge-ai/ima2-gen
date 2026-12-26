@@ -124,7 +124,10 @@ for (const signal of ["null-filename", "watch-error"]) test("watcher " + signal 
   } finally { if (tx) await abortUiBuild(f.root, tx); t.mock.restoreAll(); syncBuiltinESMExports(); await f.close(); }
 });
 
-for (const path of ["ui/src/entry.ts", "ui/index.html", "ui/public/fonts/fixture.woff2", "ui/vite.config.ts", "package-lock.json"]) {
+for (const path of [
+  "ui/src/entry.ts", "ui/index.html", "ui/public/fonts/fixture.woff2", "ui/vite.config.ts", "package-lock.json",
+  "lib/geminiImageSizing.ts", "lib/geminiImageSizing.js",
+]) {
   test("receipt rejects changed selected source: " + path, async () => {
     const f = await receiptFixture(); let tx;
     try {
