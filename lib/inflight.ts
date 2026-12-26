@@ -5,15 +5,11 @@ import { buildEnvelope } from "./jobs/envelope.js";
 import { deleteExpiredTerminalJobs, deleteTerminalJob, readTerminalJob, readTerminalJobs,
   writeTerminalJob, type TerminalJob } from "./jobs/terminalStore.js";
 import { logError, logEvent } from "./logger.js";
+import { attach, enqueue, existingDelivery, hasDelivery, ownsClaim, reapDeliveries, recovery, releaseDeliveries, settleDelivery } from "./generationQueue.js";
+import { forgetLocal, isDraining, resetDrainForTests, trackLocal } from "./jobs/drain.js";
+import type { Delivery } from "./jobs/replayBody.js";
 
-// SQLite-backed inflight job registry.
-// Tracks generation requests that are currently running on the server so clients
-// can reconcile optimistic UI state after a reload or across tabs.
-//
-// A restarted process cannot continue the original upstream fetch, but keeping
-// metadata durable lets the UI reconcile requestIds and eventually prune stale
-// work without losing the recovery breadcrumb.
-
+// Active jobs and durable generation admissions share a transaction.
 interface InflightRow {
   request_id: string;
   kind: string;
@@ -76,8 +72,8 @@ const ORPHAN_CONTROLLER_TTL_MS = Math.max(config.inflight.ttlMs * 6, 60 * 60 * 1
 export const MAX_CONCURRENT_JOBS = Math.max(1, Math.trunc(Number(config.limits.maxParallel) || 24));
 export const INFLIGHT_RETRY_AFTER_SECONDS = 5;
 
-export type StartJobFailureCode = "REQUEST_ID_IN_USE" | "TOO_MANY_JOBS" | "GENERATION_CANCELED";
-export type StartJobResult = { ok: true } | { ok: false; code: StartJobFailureCode };
+export type StartJobFailureCode = "REQUEST_ID_IN_USE" | "TOO_MANY_JOBS" | "GENERATION_CANCELED" | "SERVER_DRAINING";
+export type StartJobResult = { ok: true; owner?: string; replay?: boolean; state?: string; errorCode?: string | null } | { ok: false; code: StartJobFailureCode };
 
 export function isStartJobFailure(r: StartJobResult): r is { ok: false; code: StartJobFailureCode } {
   return !r.ok;
@@ -85,33 +81,44 @@ export function isStartJobFailure(r: StartJobResult): r is { ok: false; code: St
 
 // Phases: "queued" → "streaming" (upstream connection open, waiting for image)
 //                 → "decoding" (b64 received, writing to disk)
-export function startJob({ requestId, kind, prompt, meta = {}, respectCanceledTombstone = false }: {
+export function startJob({ requestId, kind, prompt, meta = {}, delivery, respectCanceledTombstone = false }: {
   requestId: string;
   kind: string;
   prompt?: string | null | undefined;
   meta?: Record<string, unknown> | undefined;
+  delivery?: Delivery | undefined;
   /** Opt-in: deny admission when a fresh canceled tombstone exists (extend route only — queue retry reuses requestIds legitimately). */
   respectCanceledTombstone?: boolean;
 }): StartJobResult | undefined {
   if (!requestId) return;
   purgeStaleJobs();
   ensureTerminalJobsRestored();
-  if (getJob(requestId)) {
-    return { ok: false, code: "REQUEST_ID_IN_USE" };
+  const claim = recovery.getStore();
+  if (claim && claim.request_id === requestId) {
+    if (claim.kind !== kind || !ownsClaim(requestId, claim.owner_id)) return { ok: false, code: "REQUEST_ID_IN_USE" };
+    return { ok: true, owner: claim.owner_id };
   }
-  // Extend respects a cancel that preceded admission; queue retry may reuse IDs.
+  if (isDraining()) return { ok: false, code: "SERVER_DRAINING" };
   if (respectCanceledTombstone && terminalJobs.get(requestId)?.status === "canceled") {
     return { ok: false, code: "GENERATION_CANCELED" };
   }
-  if (countActiveJobs() >= MAX_CONCURRENT_JOBS) {
-    return { ok: false, code: "TOO_MANY_JOBS" };
-  }
+  let result: StartJobResult;
   const startedAt = Date.now();
   const normalizedPrompt = typeof prompt === "string" ? prompt.slice(0, 500) : "";
   const normalizedMeta = normalizeMeta(meta);
   try {
-    insertJob({ requestId, kind, prompt: normalizedPrompt, meta: normalizedMeta,
-      startedAt, phase: "queued", phaseAt: startedAt });
+    result = getDb().transaction((): StartJobResult => {
+      const existing = existingDelivery(requestId, kind, delivery);
+      if (existing) return existing;
+      if (getJob(requestId)) return { ok: false, code: "REQUEST_ID_IN_USE" };
+      if (countActiveJobs() >= MAX_CONCURRENT_JOBS) return { ok: false, code: "TOO_MANY_JOBS" };
+      insertJob({ requestId, kind, prompt: normalizedPrompt, meta: normalizedMeta,
+        startedAt, phase: "queued", phaseAt: startedAt });
+      return delivery ? { ok: true, owner: enqueue(requestId, kind, delivery, startedAt) } : { ok: true };
+    }).immediate();
+    if (isStartJobFailure(result) || result.replay) return result;
+    if (result.owner) attach(requestId, result.owner);
+    trackLocal(requestId);
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code;
     if (code === "SQLITE_CONSTRAINT_PRIMARYKEY" || code === "SQLITE_CONSTRAINT") {
@@ -130,7 +137,17 @@ export function startJob({ requestId, kind, prompt, meta = {}, respectCanceledTo
     clientNodeId: normalizedMeta.clientNodeId || null,
     promptChars: typeof prompt === "string" ? prompt.length : 0,
   });
-  return { ok: true };
+  return result;
+}
+
+export function lostDelivery(id: string) {
+  const controller = abortControllers.get(id);
+  abortControllers.delete(id);
+  controllerRegisteredAt.delete(id);
+  forgetLocal(id);
+  const terminal = readTerminalJob(id, 0);
+  if (terminal) terminalJobs.set(id, terminal);
+  controller?.abort();
 }
 
 export function registerJobAbortController(
@@ -233,6 +250,7 @@ export function updateJobAdmission(requestId: string | null | undefined, { promp
 }
 
 interface FinishJobOptions {
+  owner?: string | undefined;
   canceled?: boolean | undefined;
   status?: string | undefined;
   httpStatus?: number | undefined;
@@ -240,7 +258,7 @@ interface FinishJobOptions {
   meta?: Record<string, unknown> | undefined;
 }
 
-function recordFinishedJob(job: InflightJob, options: FinishJobOptions, finishedAt: number): void {
+function recordFinishedJob(job: InflightJob, options: FinishJobOptions, finishedAt: number) {
   const status = options.canceled ? "canceled" : options.status || "completed";
   const snapshot: TerminalJob = {
     requestId: job.requestId, kind: job.kind, status, startedAt: job.startedAt,
@@ -248,10 +266,15 @@ function recordFinishedJob(job: InflightJob, options: FinishJobOptions, finished
     httpStatus: options.httpStatus, errorCode: options.errorCode,
     meta: { ...job.meta, ...(options.meta || {}) },
   };
+  if (options.owner || hasDelivery(job.requestId)) {
+    if (!settleDelivery(snapshot, options.owner)) return false;
+  } else {
+    persistTerminalJob(snapshot);
+  }
   terminalJobs.set(job.requestId, snapshot);
-  persistTerminalJob(snapshot);
   logEvent("inflight", "finish", { requestId: job.requestId, kind: job.kind, status,
     durationMs: snapshot.durationMs, httpStatus: options.httpStatus, errorCode: options.errorCode });
+  return true;
 }
 
 export function finishJob(requestId: string | null | undefined, options: FinishJobOptions = {}) {
@@ -261,7 +284,7 @@ export function finishJob(requestId: string | null | undefined, options: FinishJ
   const finishedAt = Date.now();
   const forcedTerminal = isJobCanceled(requestId) || isJobTrackingExpired(requestId);
   if (j && !forcedTerminal) {
-    recordFinishedJob(j, options, finishedAt);
+    if (!recordFinishedJob(j, options, finishedAt)) return;
   } else if (options.canceled && !terminalJobs.has(requestId)) {
     const tombstone: TerminalJob = {
       requestId,
@@ -279,7 +302,8 @@ export function finishJob(requestId: string | null | undefined, options: FinishJ
     terminalJobs.set(requestId, tombstone);
     persistTerminalJob(tombstone);
   }
-  getDb().prepare("DELETE FROM inflight WHERE request_id = ?").run(requestId);
+  if (!hasDelivery(requestId)) getDb().prepare("DELETE FROM inflight WHERE request_id = ?").run(requestId);
+  forgetLocal(requestId);
   abortControllers.delete(requestId);
   controllerRegisteredAt.delete(requestId);
   reapTerminalJobs();
@@ -291,6 +315,7 @@ export function reapTerminalJobs(now = Date.now()) {
   }
   try {
     deleteExpiredTerminalJobs(now - config.inflight.terminalTtlMs);
+    reapDeliveries(now);
   } catch (err: unknown) {
     logError("inflight", "terminal_reap:error", err);
   }
@@ -330,6 +355,9 @@ export function listJobs(filters: JobFilters = {}) {
 export function listTerminalJobs(filters: JobFilters = {}) {
   ensureTerminalJobsRestored();
   reapTerminalJobs();
+  for (const job of readTerminalJobs(Date.now() - config.inflight.terminalTtlMs)) {
+    if (!terminalJobs.has(job.requestId)) terminalJobs.set(job.requestId, job);
+  }
   const { kind, sessionId } = filters;
   return Array.from(terminalJobs.values())
     .filter((j) => {
@@ -343,6 +371,9 @@ export function listTerminalJobs(filters: JobFilters = {}) {
 export function _resetForTests() {
   getDb().prepare("DELETE FROM inflight").run();
   getDb().prepare("DELETE FROM terminal_jobs").run();
+  releaseDeliveries();
+  resetDrainForTests();
+  getDb().prepare("DELETE FROM generation_queue").run();
   terminalJobs.clear();
   terminalJobsRestored = true;
   abortControllers.clear();
@@ -361,6 +392,7 @@ export function purgeStaleJobs(now = Date.now()) {
   // Commit every memory outcome before any reentrant abort listener can publish.
   for (const { terminal } of outcomes) terminalJobs.set(terminal.requestId, terminal);
   for (const { terminal, expired } of outcomes) {
+    forgetLocal(terminal.requestId);
     const controller = abortControllers.get(terminal.requestId);
     abortControllers.delete(terminal.requestId);
     controllerRegisteredAt.delete(terminal.requestId);
@@ -372,7 +404,8 @@ export function purgeStaleJobs(now = Date.now()) {
 
 function expireStaleRows(now: number): Array<{ terminal: TerminalJob; expired: boolean }> {
   const rows = getDb().prepare(`SELECT request_id, kind, prompt, meta, session_id,
-    parent_node_id, client_node_id, started_at, phase, phase_at FROM inflight WHERE started_at < ?`)
+    parent_node_id, client_node_id, started_at, phase, phase_at FROM inflight WHERE started_at < ?
+    AND NOT EXISTS (SELECT 1 FROM generation_queue WHERE request_id=inflight.request_id)`)
     .all(now - config.inflight.ttlMs) as InflightRow[];
   const cutoff = now - config.inflight.terminalTtlMs;
   return rows.map(row => {

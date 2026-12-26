@@ -1,3 +1,5 @@
+import { startDelivery, beforeDispatch } from "../lib/generationQueue.js";
+import { recoverable } from "../lib/jobs/recovery.js";
 // MCP media generation route (050 WP5). SINGLE persistence owner for MCP
 // results: temp download -> generatedDir move -> STRICT sidecar (atomicWriteJson;
 // media rolled back on failure) -> thumbnail -> history invalidate -> done.
@@ -329,7 +331,7 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
     ...(depsPartial.adapters ? { adapters: depsPartial.adapters } : {}),
   };
 
-  app.post("/api/mcp/generate", async (req: Request, res: Response) => {
+  app.post("/api/mcp/generate", recoverable(app, "mcp", async (req: Request, res: Response) => {
     const {
       provider, kind, prompt, model, ratio, startFrameUrl, startFrameFilename,
       endFrameFilename, referenceFilenames, references, referenceVideoFilename,
@@ -483,11 +485,16 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
     } catch (error) {
       return res.status(400).json({ error: { code: errorCode(error), message: "request violates the model capability contract" } });
     }
-    const started = startJob({ requestId, kind: `mcp-${kind}`, prompt, meta: { provider: adapter.provider, model: model ?? null, ...(characterElementId ? { characterElementId } : {}) } });
+    const started = startJob({ delivery: { body: req.body, provider: adapter.provider }, requestId, kind: `mcp-${kind}`, prompt, meta: { provider: adapter.provider, model: model ?? null, ...(characterElementId ? { characterElementId } : {}) } });
     if (started && isStartJobFailure(started)) {
       return res.status(started.code === "TOO_MANY_JOBS" ? 429 : 409).json({ error: { code: started.code, message: "cannot start job" } });
     }
+    if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
+      .json({ requestId, idempotentReplay: true, state: started.state, code: started.errorCode });
+    const owner = started?.ok ? started.owner : undefined;
     res.status(202).json({ ok: true, requestId, provider: adapter.provider, kind });
+    startDelivery(requestId, owner);
+    beforeDispatch(requestId, owner);
 
     const abort = new AbortController();
     registerJobAbortController(requestId, abort);
@@ -496,7 +503,7 @@ export function registerMcpMediaRoutes(app: Express, ctxRaw: RouteRuntimeContext
       localStartFramePath, localEndFramePath, localReferences, localReferenceVideoPath,
       parentFilename, endFrameParentFilename, characterElementId, signal: abort.signal,
     });
-  });
+  }));
 
   app.post("/api/mcp/media-action", (req: Request, res: Response) => handleMediaAction(ctx, deps, req, res));
 }

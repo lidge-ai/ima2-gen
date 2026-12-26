@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { detectImageMimeFromB64, validateAndNormalizeRefs } from "./refs.js";
+import { isGenerationReferenceRetained } from "./generationQueue.js";
 
 export const MCP_TEMP_REFERENCE_MAX_IMAGES = 3;
 export const MCP_TEMP_REFERENCE_MAX_BYTES = 50 * 1024 * 1024;
@@ -150,6 +151,7 @@ export async function deleteMcpTempReferenceBatch(generatedDir: string, batchId:
     });
     let deleted = 0;
     for (const entry of matching) {
+      if (isGenerationReferenceRetained(entry.name)) continue;
       try {
         await unlink(containedTarget(generatedDir, entry.name));
         deleted += 1;
@@ -173,6 +175,7 @@ export async function cleanupExpiredMcpTempReferences(
     let deleted = 0;
     for (const entry of entries) {
       if (!entry.name.startsWith("tmpref_") || (!entry.isFile() && !entry.isSymbolicLink())) continue;
+      if (isGenerationReferenceRetained(entry.name)) continue;
       const target = containedTarget(generatedDir, entry.name);
       try {
         const info = await lstat(target);

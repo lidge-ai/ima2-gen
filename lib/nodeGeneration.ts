@@ -1,3 +1,4 @@
+import { startDelivery, beforeDispatch } from "./generationQueue.js";
 import type { Request, Response } from "express";
 import { mkdir } from "fs/promises";
 import { newNodeId, saveNode, loadAssetB64, } from "./nodeStore.js";
@@ -50,6 +51,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
     let finishHttpStatus: number | undefined;
     let finishErrorCode: string | undefined;
     let finishCanceled = false;
+    let owner: string | undefined;
     let jobOwned = false;
     const cancelController = new AbortController();
     const referencePayload = summarizeReferencePayload(body.references);
@@ -190,6 +192,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
         });
       }
       const started = startJob({
+        delivery: asyncMode ? { body: req.body, provider: activeProvider } : undefined,
         requestId,
         kind: "node",
         ...(body.prompt !== undefined ? { prompt: body.prompt } : {}),
@@ -222,9 +225,13 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
           requestId,
         );
       }
+      if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
+        .json({ requestId, async: true, idempotentReplay: true, state: started.state, code: started.errorCode });
+      owner = started?.ok ? started.owner : undefined;
       jobOwned = true;
       registerJobAbortController(requestId, cancelController);
       if (asyncMode) res.status(202).json({ requestId });
+      startDelivery(requestId, owner);
       logEvent("node", "request", {
         requestId,
         operation,
@@ -262,6 +269,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
         publish(requestId, "phase", { requestId, phase: "streaming" });
       }
       let b64: string | undefined, usage: unknown, webSearchCalls = 0, revisedPrompt: string | null = null;
+      beforeDispatch(requestId, owner);
       const execution = await prepareImageExecution(ctx, {
         surface: "node", provider: activeProvider, requestId,
         signal: cancelController.signal, prompt: generationPrompt, rawPrompt: prompt,
@@ -484,7 +492,7 @@ export async function runNodeGeneration(req: Request, res: Response, ctx: Runtim
         ...upstreamLabelFields(ext),
       }, requestId);
     } finally {
-      if (jobOwned) finishJob(requestId, {
+      if (jobOwned) finishJob(requestId, { owner,
         canceled: finishCanceled,
         status: finishStatus,
         httpStatus: finishHttpStatus,

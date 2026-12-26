@@ -1,3 +1,4 @@
+import { recoverable } from "../lib/jobs/recovery.js";
 import type { Express, Request, Response } from "express";
 import { loadNodeMeta } from "../lib/nodeStore.js";
 import { errInfo } from "../lib/errInfo.js";
@@ -6,7 +7,7 @@ import { requireRuntimeContext, type RouteRuntimeContext } from "../lib/runtimeC
 
 export function registerNodeRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
   const ctx = requireRuntimeContext(ctxRaw);
-  app.post("/api/node/generate", (req, res) => runNodeGeneration(req, res, ctx));
+  app.post("/api/node/generate", recoverable(app, "node", (req, res) => runNodeGeneration(req, res, ctx)));
   app.get("/api/node/:nodeId", async (req: Request<{ nodeId: string }>, res: Response) => {
     try {
       const { nodeId } = req.params;

@@ -215,6 +215,27 @@ Storage `state` values:
 
 ## In-Flight Jobs
 
+The server commits a versioned SQLite record before returning 202 for asynchronous
+`/api/generate`, `/api/generate/multimode`, `/api/node/generate`,
+`/api/video/generate` and for `/api/mcp/generate`. Other jobs keep their existing
+recovery rules. The database contains prompts and inline inputs while the job
+is active. Restrict access to the config directory. The server removes the queue
+payload and releases temporary reference files when it commits the terminal snapshot.
+Signed URLs and inputs flagged as sensitive cannot be replayed after restart.
+
+After a crash, another server can claim expired work (30-second lease renewed
+every 10 seconds, up to three attempts). Only work before possible submission is
+restarted. `GENERATION_OUTCOME_UNKNOWN` means the provider may already have charged
+for the request. Check history and the provider before retrying with a new ID.
+A manual retry may incur another charge. This is not exactly-once billing.
+
+For 24 hours after settlement, repeating the same async request ID and body
+returns the existing state (202 active, 200 terminal). A different body or kind
+gets 409. Classic `Idempotency-Key` replay still returns the saved result.
+SIGTERM and admin stop, including desktop quit and update, reject new POSTs
+with 503 and drain local work for `IMA2_GENERATION_DRAIN_MS` (default 2000,
+range 0–2500 ms), inside the server's 3-second and desktop's 5-second limits.
+
 | Method | Path | Notes |
 |---|---|---|
 | `GET` | `/api/inflight` | Active jobs only by default |

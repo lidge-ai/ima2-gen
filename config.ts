@@ -385,6 +385,9 @@ export const config = {
     nodeHexBytes: pickInt(env.IMA2_NODE_HEX_BYTES, fileCfg.ids?.nodeHexBytes, 5),
   },
   inflight: {
+    drainMs: Math.min(2_500, Math.max(0, pickInt(env.IMA2_GENERATION_DRAIN_MS, undefined, 2_000))),
+    leaseMs: 30_000,
+    maxAttempts: 3,
     // Must exceed the longest legal request. Grok video can legitimately run ~70 min
     // (planning + start + poll + poll overshoot + download), and purgeStaleJobs() drops the
     // job row without aborting its worker, so a 10-minute TTL used to erase live jobs

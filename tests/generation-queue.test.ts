@@ -1,0 +1,116 @@
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "ima2-generation-queue-"));
+process.env.IMA2_CONFIG_DIR = dir;
+process.env.IMA2_DB_PATH = join(dir, "sessions.db");
+const jobs = await import("../lib/inflight.js");
+const db = await import("../lib/db.js");
+const queue = await import("../lib/generationQueue.js");
+const { resumeDelivery } = await import("../lib/jobs/recovery.js");
+const { default: express } = await import("express");
+const drain = await import("../lib/jobs/drain.js");
+const { encodeDelivery } = await import("../lib/jobs/replayBody.js");
+const { writeFileSync } = await import("node:fs");
+const refs = await import("../lib/mcpTempReferenceStore.js");
+
+beforeEach(() => jobs._resetForTests());
+after(() => { db.closeDb(); rmSync(dir, { recursive: true, force: true }); });
+
+const prompt = "a".repeat(3100);
+const body = { prompt, async: true, apiKey: "ignored", unknown: "private", references: ["a".repeat(5000)] };
+function admit(requestId = "req_1") {
+  return jobs.startJob({ requestId, kind: "classic", prompt, delivery: { body, provider: "oauth" } });
+}
+
+test("durable before reply, full inputs retained without credentials across a restart", () => {
+  assert.ok(admit()?.ok);
+  db.closeDb();
+  const row = db.getDb().prepare("SELECT * FROM generation_queue").get() as { state: string; payload: string };
+  assert.ok(row);
+  assert.equal(row.state, "queued");
+  assert.deepEqual(JSON.parse(row.payload), { prompt, provider: "oauth", references: body.references });
+  assert.doesNotMatch(JSON.stringify(row), /ignored|private/);
+});
+
+test("a signed URL or nested credential never enters a replay body", () => {
+  for (const extra of [{ parameters: { accessToken: "hidden" } }, { providerUrl: "https://example.invalid/?signature=hidden" },
+    { references: [{ filename: "file.jpg", authorization: "hidden" }] }, { comfyParams: { password: "hidden" } }]) {
+    assert.equal(encodeDelivery({ body: { prompt, ...extra }, provider: "oauth" }), null);
+  }
+});
+
+test("pending rows survive stale cleanup, renew, and only one owner can dispatch or settle", () => {
+  const first = admit();
+  assert.ok(first?.ok && first.owner);
+  queue.startDelivery("req_1", first.owner);
+  jobs.purgeStaleJobs(Date.now() + 24 * 3600_000);
+  assert.equal(jobs.listJobs().length, 1);
+  queue.renewDeliveries(() => assert.fail("lease was lost"));
+  assert.equal(queue.claimNext(), undefined);
+  const next = queue.claimNext(Date.now() + 60_000);
+  assert.equal(next?.attempts, 2);
+  assert.equal(queue.claimNext(Date.now() + 60_000), undefined);
+  assert.throws(() => queue.beforeDispatch("req_1", first.owner), /lease lost/);
+  jobs.finishJob("req_1", { owner: first.owner });
+  assert.equal(jobs.listJobs().length, 1);
+  queue.beforeDispatch("req_1", next.owner_id);
+  assert.throws(() => queue.beforeDispatch("req_1", next.owner_id), /lease lost/);
+  jobs.abortJob("req_1");
+  assert.equal(jobs.listTerminalJobs()[0].status, "canceled");
+  assert.equal(queue.claimNext(Date.now() + 3600_000), undefined);
+});
+
+test("terminal write failure rolls back queue transition, reference release and inflight deletion", async () => {
+  const filename = "tmpref_0123456789abcdef_1.png";
+  writeFileSync(join(dir, filename), "reference");
+  jobs.startJob({ requestId: "m", kind: "mcp-image", delivery: { body: { references: [{ filename }] }, provider: "runway" } });
+  assert.equal(await refs.cleanupExpiredMcpTempReferences(dir, Date.now() + 7200_000), 0);
+  assert.equal(await refs.deleteMcpTempReferenceBatch(dir, "0123456789abcdef"), 0);
+  db.getDb().exec("CREATE TEMP TRIGGER rollback_finish BEFORE DELETE ON inflight BEGIN SELECT RAISE(ABORT,'rollback'); END");
+  try { assert.throws(() => jobs.finishJob("m"), /rollback/); }
+  finally { db.getDb().exec("DROP TRIGGER rollback_finish"); }
+  assert.equal(jobs.listJobs().length, 1);
+  assert.equal(jobs.listTerminalJobs().length, 0);
+  assert.equal(queue.isGenerationReferenceRetained(filename), true);
+  jobs.abortJob("m");
+  assert.equal(await refs.cleanupExpiredMcpTempReferences(dir, Date.now() + 7200_000), 1);
+  assert.deepEqual(db.getDb().prepare("SELECT state,payload FROM generation_queue").get(), { state: "terminal", payload: null });
+});
+
+test("exhausted pre-dispatch attempts stop before execution", async () => {
+  admit();
+  db.getDb().exec("UPDATE generation_queue SET attempts=3,lease_until=0");
+  await resumeDelivery(express(), queue.claimNext()!);
+  assert.equal(jobs.listTerminalJobs()[0].errorCode, "GENERATION_RECOVERY_EXHAUSTED");
+  assert.equal(jobs.listJobs().length, 0);
+});
+
+test("drain rejects new jobs, waits for every local job and leaves timeout recoverable", async () => {
+  admit("a"); admit("b");
+  drain.beginGenerationDrain();
+  assert.deepEqual(admit("c"), { ok: false, code: "SERVER_DRAINING" });
+  const waiting = drain.waitForGenerationDrain(5);
+  jobs.finishJob("b");
+  assert.equal(await waiting, false);
+  queue.releaseDeliveries();
+  assert.equal(queue.claimNext()?.request_id, "a");
+  const finished = drain.waitForGenerationDrain(1000);
+  jobs.finishJob("a");
+  assert.equal(await finished, true);
+});
+
+test("a missing reference ends recovery before any provider submission", async () => {
+  const requestId = "missing";
+  jobs.startJob({ requestId, kind: "mcp-image", delivery: { provider: "runway",
+    body: { referenceFilenames: ["tmpref_0123456789abcdef_1.png"] } } });
+  queue.releaseDeliveries();
+  assert.equal(queue.claimNext(Date.now(), false), undefined);
+  await resumeDelivery(express(), queue.claimNext()!);
+  assert.equal(jobs.listTerminalJobs()[0].errorCode, "GENERATION_REFERENCE_MISSING");
+  assert.equal(jobs.listTerminalJobs()[0].httpStatus, 410);
+  assert.equal(jobs.listJobs().length, 0);
+});

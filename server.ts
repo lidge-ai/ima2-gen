@@ -15,6 +15,9 @@ import { ensureDefaultSession } from "./lib/sessionStore.js";
 import { resetCodexCaches } from "./lib/codexBackend/index.js";
 import { migrateGeneratedStorage } from "./lib/storageMigration.js";
 import { purgeStaleJobs } from "./lib/inflight.js";
+import { beginGenerationDrain, isDraining, waitForGenerationDrain } from "./lib/jobs/drain.js";
+import { startRecovery } from "./lib/jobs/recovery.js";
+import { releaseDeliveries } from "./lib/generationQueue.js";
 import { configureLogger, logError, logWarn } from "./lib/logger.js";
 import { createRequestLogger } from "./lib/requestLogger.js";
 import { configureApiCachePolicy } from "./lib/apiCachePolicy.js";
@@ -284,6 +287,10 @@ export function buildApp(ctx: RuntimeContext) {
   access.registerSessionRoutes(app, budget);
   app.use(access.guard);
   app.use(budget);
+  app.use((req, res, next) => {
+    if (isDraining() && req.method === "POST") return res.status(503).json({ code: "SERVER_DRAINING" });
+    next();
+  });
   app.use("/api/mcp/temp-references", express.json({ limit: MCP_TEMP_REFERENCE_JSON_BODY_LIMIT_BYTES }));
   // Template files are untrusted input with their own 2MB byte limit; the global
   // parser skips bodies this one already read.
@@ -532,21 +539,28 @@ export async function startServer(overrides: StartServerOverrides = {}) {
   let updateScheduler: { stop(): void } | null = null;
   let tempReferenceReapTimer: NodeJS.Timeout | undefined;
 
+  let stopRecovery: (() => void) | undefined;
   onShutdown(async () => {
+    beginGenerationDrain();
+    stopRecovery?.();
+    stopAgentQueueWorker();
+    const drained = await waitForGenerationDrain(config.inflight.drainMs);
+    if (!drained) logWarn("generation", "drain_timeout", { timeoutMs: config.inflight.drainMs });
     updateScheduler?.stop();
     unadvertise(ctx);
     try { oauthChild?.stop?.(); } catch { /* best-effort: OAuth child may already be stopped */ }
     try { oauthChild?.kill?.(); } catch { /* best-effort: OAuth child may already be stopped */ }
-    stopAgentQueueWorker();
     clearInterval(reapTimer);
     if (tempReferenceReapTimer) clearInterval(tempReferenceReapTimer);
     app.locals.disposeLocalLanAccess();
     await shutdownServerAndMcp({
+      graceMs: Math.max(100, 2_900 - config.inflight.drainMs),
       closeServer: () => new Promise<void>((resolve) => {
         if (server) server.close(() => resolve()); else resolve();
       }),
       shutdownMcp: () => ctx.mcpConnectionManager?.shutdown() ?? Promise.resolve(),
     });
+    releaseDeliveries();
     closeDb();
   });
   process.on("exit", () => unadvertise(ctx));
@@ -564,9 +578,11 @@ export async function startServer(overrides: StartServerOverrides = {}) {
   ctx.serverActualPort = getServerPort(server) || ctx.config.server.port;
   server.once("close", app.locals.disposeLocalLanAccess);
   ctx.serverUrl = `http://${runtimeHostUrl(ctx.config.server.host)}:${ctx.serverActualPort}`;
-  void startMcpRestoreAfterListen(ctx).catch((error) => {
+  const restored = startMcpRestoreAfterListen(ctx).catch((error) => {
     console.warn(`[mcp.restore] code=${String((error as Error)?.message ?? error).split(":")[0]}`);
   });
+  stopRecovery = startRecovery(app, restored);
+  server.once("close", stopRecovery);
   console.log(`Image Gen running at ${ctx.serverUrl}`);
   console.log(`Provider policy: GPT OAuth, API-key Responses, and Grok (xAI OAuth or API key) providers. GPT OAuth ${ctx.oauthTransport === "native" ? "calls ChatGPT directly" : `uses ${ctx.oauthUrl}`}.`);
   advertise(ctx);

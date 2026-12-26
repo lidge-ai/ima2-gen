@@ -1,3 +1,4 @@
+import { startDelivery, beforeDispatch } from "./generationQueue.js";
 import { mkdir, readFile } from "fs/promises";
 import { safeWriteSidecar } from "./atomicWrite.js";
 import { join } from "path";
@@ -106,6 +107,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
     let finishErrorCode;
     let finishMeta = {};
     let finishCanceled = false;
+    let owner: string | undefined;
     let jobOwned = false;
     const cancelController = new AbortController();
     const images: MultimodeRouteItem[] = [];
@@ -247,6 +249,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
       const incomingProviderUrl = typeof req.body?.providerUrl === "string" && req.body.providerUrl.startsWith("http") ? req.body.providerUrl : null;
       const referencePayload = summarizeReferencePayload(mergedReferences);
       const started = startJob({
+        delivery: asyncMode ? { body: req.body, provider: activeProvider } : undefined,
         requestId,
         kind: "multimode",
         prompt,
@@ -280,9 +283,13 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
           requestId,
         });
       }
+      if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
+        .json({ requestId, async: true, idempotentReplay: true, state: started.state, code: started.errorCode });
+      owner = started?.ok ? started.owner : undefined;
       jobOwned = true;
       registerJobAbortController(requestId, cancelController);
       if (asyncMode) res.status(202).json({ requestId });
+      startDelivery(requestId, owner);
       logEvent("multimode", "request", { requestId, quality, model: imageModel, size: effectiveSize, moderation, maxImages, refs: refCheck.refs.length, referenceBytes: referencePayload.referenceBytes, promptChars: typeof prompt === "string" ? prompt.length : 0, webSearchEnabled, });
       const startTime = Date.now();
       const mimeMap: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
@@ -382,6 +389,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
         dualEmitMultimode(res, requestId, "image", item);
       };
       dualEmitMultimode(res, requestId, "phase", { phase: "streaming", requestId, sequenceId, maxImages });
+      beforeDispatch(requestId, owner);
       const { value: generated } = await (await prepareImageExecution(ctx, {
         surface: "multimode", provider: activeProvider, requestId,
         signal: cancelController.signal, prompt: generationPrompt, rawPrompt: prompt,
@@ -524,7 +532,7 @@ export async function runMultimodePipeline(req: Request, res: Response, ctx: Run
       logError("multimode", "error", err.raw, { requestId, code: finishErrorCode });
       dualEmitMultimode(res, requestId, "error", { error: err.message, code: finishErrorCode, status: finishHttpStatus, requestId, ...upstreamLabelFields(ext), ...errorEnvelopeFields(err.raw) });
     } finally {
-      if (jobOwned) finishJob(requestId, {
+      if (jobOwned) finishJob(requestId, { owner,
         canceled: finishCanceled,
         status: finishStatus,
         httpStatus: finishHttpStatus,

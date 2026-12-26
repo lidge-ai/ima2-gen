@@ -1,3 +1,5 @@
+import { startDelivery, beforeDispatch } from "../lib/generationQueue.js";
+import { recoverable } from "../lib/jobs/recovery.js";
 import { mkdir, readFile, unlink, writeFile } from "fs/promises";
 import { join } from "path";
 import { randomBytes } from "crypto";
@@ -134,11 +136,11 @@ async function trimStoryboardLeadIn(buffer: Buffer, requestId: string): Promise<
 
 export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
   const ctx = requireRuntimeContext(ctxRaw);
-  app.post("/api/video/generate", async (req: Request, res: Response) => {
+  app.post("/api/video/generate", recoverable(app, "video", async (req: Request, res: Response) => {
     const requestId =
-      typeof req.body?.requestId === "string"
+      typeof req.body?.requestId === "string" && req.body.requestId
         ? req.body.requestId
-        : typeof req.body?.clientRequestId === "string"
+        : typeof req.body?.clientRequestId === "string" && req.body.clientRequestId
           ? req.body.clientRequestId
           : req.id;
     const asyncMode = req.body?.async === true;
@@ -147,6 +149,7 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
     let finishErrorCode: string | undefined;
     let finishMeta: Record<string, unknown> = {};
     let finishCanceled = false;
+    let owner: string | undefined;
     let jobOwned = false;
     const cancelController = new AbortController();
 
@@ -415,6 +418,7 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
       const sourceFilename = resolved[0]?.filename ?? null;
 
       const started = startJob({
+        delivery: asyncMode ? { body: req.body, provider: provider } : undefined,
         requestId,
         kind: "video",
         prompt: activePrompt,
@@ -432,9 +436,13 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
             : "Request ID already in use",
         );
       }
+      if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
+        .json({ requestId, async: true, idempotentReplay: true, state: started.state, code: started.errorCode });
+      owner = started?.ok ? started.owner : undefined;
       jobOwned = true;
       registerJobAbortController(requestId, cancelController);
       if (asyncMode) res.status(202).json({ requestId });
+      startDelivery(requestId, owner);
       await mkdir(ctx.config.storage.generatedDir, { recursive: true });
 
       logEvent("video", "request", { requestId, mode, duration, resolution: resolutionCheck.resolution, aspectRatio: aspectCheck.aspectRatio });
@@ -448,6 +456,7 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
         // would have had neither.
         setJobPhase(requestId, "streaming");
         dualEmitVideo(res, requestId, "submitted", { requestId, requestedModel: comfyWorkflowId, effectiveModel: comfyWorkflowId });
+        beforeDispatch(requestId, owner);
         const comfyResult = await generateVideoViaComfy(activePrompt, ctx, {
           model: comfyWorkflowId,
           signal: cancelController.signal,
@@ -550,6 +559,7 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
       const lane: GrokLane = provider === "grok-api" ? "grok-api" : "grok";
       const credential = await resolveGrokCredential(ctx, lane, { signal: cancelController.signal });
 
+      beforeDispatch(requestId, owner);
       const result = await generateVideoViaGrok(effectivePrompt, ctx, {
         model: modelCheck.model,
         mode,
@@ -683,8 +693,8 @@ export function registerVideoRoutes(app: Express, ctxRaw: RouteRuntimeContext) {
         dualEmitVideo(res, requestId, "error", { error: err.message, code: finishErrorCode, status: finishHttpStatus, requestId, ...errorEnvelopeFields(err.raw) });
       }
     } finally {
-      if (jobOwned) finishJob(requestId, { canceled: finishCanceled, status: finishStatus, httpStatus: finishHttpStatus, errorCode: finishErrorCode, meta: finishMeta });
+      if (jobOwned) finishJob(requestId, { owner, canceled: finishCanceled, status: finishStatus, httpStatus: finishHttpStatus, errorCode: finishErrorCode, meta: finishMeta });
       if (!res.writableEnded) res.end();
     }
-  });
+  }));
 }

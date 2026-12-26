@@ -1,3 +1,4 @@
+import { startDelivery, beforeDispatch, keyForRecovery, recovery } from "./generationQueue.js";
 import { mkdir, readFile } from "fs/promises";
 import { safeWriteSidecar, atomicWriteJson } from "./atomicWrite.js";
 import { isAbsolute, join } from "path";
@@ -53,6 +54,7 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
     let finishErrorMessage: string | undefined;
     let finishMeta: Record<string, unknown> = {};
     let finishCanceled = false;
+    let owner: string | undefined;
     let jobOwned = false;
     const cancelController = new AbortController();
     const fail = (status: number, payload: Record<string, unknown>) => {
@@ -91,7 +93,9 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
         const message = keyError instanceof Error ? keyError.message : "invalid Idempotency-Key";
         return res.status(400).json({ error: message, code: "IDEMPOTENCY_KEY_INVALID", requestId });
       }
-      if (idempotencyKey) {
+      const resumed = recovery.getStore();
+      if (resumed) idempotencyKey = keyForRecovery(resumed);
+      if (!resumed && idempotencyKey) {
         const fingerprint = fingerprintRequest(req.body);
         let claim;
         try {
@@ -346,6 +350,7 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
         return fail(admission.status, { error: admission.message, code: admission.code, requestId });
       }
       const started = startJob({
+        delivery: asyncMode ? { body: req.body, provider: activeProvider, key: idempotencyKey } : undefined,
         requestId,
         kind: "classic",
         prompt,
@@ -379,11 +384,15 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
           requestId,
         });
       }
+      if (started?.ok && started.replay) return res.status(started.state === "terminal" ? 200 : 202)
+        .json({ requestId, async: true, idempotentReplay: true, state: started.state, code: started.errorCode });
+      owner = started?.ok ? started.owner : undefined;
       jobOwned = true;
       registerJobAbortController(requestId, cancelController);
       if (asyncMode) {
         res.status(202).json({ requestId, async: true });
       }
+      startDelivery(requestId, owner);
       setJobPhase(requestId, "streaming");
       if (asyncMode) publish(requestId, "phase", { requestId, phase: "streaming" });
       const client = req.get("x-ima2-client") || "ui";
@@ -421,6 +430,7 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
         : (providerForcesJpeg ? "jpeg" : String(format));
       const mime = mimeMap[effectiveFormat] || "image/png";
       await mkdir(ctx.config.storage.generatedDir, { recursive: true });
+      beforeDispatch(requestId, owner);
       const execution = await prepareImageExecution(ctx, {
         surface: "classic", provider: activeProvider, requestId,
         signal: cancelController.signal, prompt: generationPrompt, rawPrompt: prompt,
@@ -729,7 +739,7 @@ export async function runGeneratePipeline(req: Request, res: Response, ctx: Runt
         requestId,
       });
     } finally {
-      if (jobOwned) finishJob(requestId, {
+      if (jobOwned) finishJob(requestId, { owner,
         canceled: finishCanceled,
         status: finishStatus,
         httpStatus: finishHttpStatus,

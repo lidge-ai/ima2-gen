@@ -150,6 +150,32 @@ function migrateSchema(database: Database.Database) {
 
     CREATE INDEX IF NOT EXISTS idx_terminal_jobs_finished ON terminal_jobs(finished_at);
 
+    -- #338: versioned replay data is removed at settlement.
+    CREATE TABLE IF NOT EXISTS generation_queue (
+      request_id  TEXT PRIMARY KEY,
+      kind        TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      version     INTEGER NOT NULL DEFAULT 1,
+      payload     TEXT,
+      key_created INTEGER,
+      dispatched  INTEGER NOT NULL DEFAULT 0,
+      state       TEXT NOT NULL CHECK (state IN ('queued','running','terminal')),
+      enqueued_at INTEGER NOT NULL,
+      started_at  INTEGER,
+      finished_at INTEGER,
+      attempts    INTEGER NOT NULL DEFAULT 0,
+      owner_id    TEXT,
+      lease_until INTEGER,
+      last_error  TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS generation_refs (
+      request_id TEXT REFERENCES generation_queue(request_id) ON DELETE CASCADE,
+      filename TEXT NOT NULL, PRIMARY KEY(filename, request_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_generation_queue_state_lease
+      ON generation_queue(state, lease_until);
+
     -- #151: idempotency keys. A duplicate POST carrying the same key replays
     -- the first request's outcome instead of paying a provider twice.
     CREATE TABLE IF NOT EXISTS idempotency_keys (
