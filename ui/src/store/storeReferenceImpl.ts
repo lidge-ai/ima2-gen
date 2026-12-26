@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import type { EmbeddedGenerationMetadata, GenerateItem } from "../types";
 import { readImageMetadata } from "../lib/api";
 import { readFileAsDataURL } from "../lib/image";
@@ -39,7 +40,7 @@ function applyMetadataToState(
   const patch: Partial<AppState> = {};
   const prompt = metadata.userPrompt || metadata.prompt;
   if (typeof prompt === "string") patch.prompt = prompt;
-  patch.imageToolModel = state.provider === "api" && isImageToolModel(metadata.imageToolModel) ? metadata.imageToolModel : null;
+  patch.imageToolModel = providerFacts(state.provider)?.imageTools && isImageToolModel(metadata.imageToolModel) ? metadata.imageToolModel : null;
   patch.complexity = isImageComplexity(metadata.complexity) ? metadata.complexity : null;
   patch.quality = normalizeImageQuality(state.provider, patch.imageToolModel,
     isQuality(metadata.quality) ? metadata.quality : state.quality);

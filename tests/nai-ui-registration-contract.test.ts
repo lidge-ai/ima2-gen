@@ -1,3 +1,4 @@
+import { getImageModelOptionsForProvider } from "../ui/src/lib/imageModels.ts";
 // The NovelAI lane must be selectable in the UI without any raw id or missing
 // label leaking through, and it must not offer affordances the server refuses.
 import test from "node:test";
@@ -45,7 +46,7 @@ test("every nai model has a label option, so no raw id reaches the UI", () => {
   for (const model of NAI_MODELS) {
     assert.match(source, new RegExp(`value: "${model}"`), `${model} has no option row`);
   }
-  assert.match(source, /provider === "nai"/, "no option list is returned for the nai provider");
+  assert.deepEqual(getImageModelOptionsForProvider("nai").map(row => row.value), NAI_MODELS);
 });
 
 test("every nai label key resolves in all four dictionaries", () => {

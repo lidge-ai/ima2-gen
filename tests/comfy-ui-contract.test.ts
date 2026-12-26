@@ -1,3 +1,4 @@
+import { getImageModelOptionsForProvider } from "../ui/src/lib/imageModels.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,17 +10,8 @@ const read = (path: string) => readFileSync(join(repoRoot, path), "utf8");
 
 describe("comfy UI model routing", () => {
   it("never falls back to the OpenAI option list for comfy", () => {
-    // The default branch returns OPENAI_IMAGE_MODEL_OPTIONS, so without an
-    // explicit arm a ComfyUI selection would show gpt-5.6-luna and send a
-    // model the lane cannot execute.
-    const source = read("ui/src/lib/imageModels.ts");
-    const fn = source.slice(source.indexOf("export function getImageModelOptionsForProvider"));
-    const body = fn.slice(0, fn.indexOf("\n}"));
-    const comfyAt = body.indexOf('provider === "comfy"');
-    const fallbackAt = body.indexOf("return OAUTH_IMAGE_MODEL_OPTIONS");
-    assert.ok(comfyAt > 0, "comfy must have its own branch");
-    assert.ok(comfyAt < fallbackAt, "the comfy branch must precede the OpenAI fallback");
-    assert.match(body.slice(comfyAt, fallbackAt), /return \[\]/, "comfy returns an empty static list");
+    assert.deepEqual(getImageModelOptionsForProvider("comfy"), []);
+    assert.ok(getImageModelOptionsForProvider("oauth").length > 0);
   });
 
   // Actual first-visit/no-auto-selection and lane-return behavior is covered in

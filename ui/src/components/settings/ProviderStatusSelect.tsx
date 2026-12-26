@@ -3,7 +3,7 @@
 // (devlog/_fin/260716_mcp-model-surface-ui/060). Status is information
 // (dot + text), selection is the action; color is never the only signal.
 import { useState } from "react";
-import { CORE_PROVIDER_IDS, isCoreProviderId } from "../../generated/providers";
+import { providerFacts, CORE_PROVIDER_IDS, isCoreProviderId } from "../../generated/providers";
 import { useLaneCatalog } from "../../hooks/useLaneCatalog";
 import { deriveComfyDisplay, comfyDisplayMessageKey } from "../../lib/comfyDisplay";
 import { useAppStore } from "../../store/useAppStore";
@@ -67,14 +67,14 @@ export function ProviderStatusSelect({ mcpProviders }: { mcpProviders: McpProvid
   const comfyWorkflow = useAppStore((s) => s.comfyWorkflow);
   const comfyVideoWorkflow = useAppStore((s) => s.comfyVideoWorkflow);
   const comfyDisplay = deriveComfyDisplay(snapshot, { comfyWorkflow, comfyVideoWorkflow });
-  const activeComfy = provider === "comfy" && !mcpProvider;
+  const activeComfy = providerFacts(provider)?.runtime && !mcpProvider;
   const comfyTone: DotTone = comfyDisplay.selectedAvailable ? "ok"
     : ["error", "disconnected", "selected-offline"].includes(comfyDisplay.code) ? "bad" : "warn";
   const [blocked, setBlocked] = useState<{ label: string; reason: string; hint?: string } | null>(null);
 
   const coreStatusText = (entry: CoreEntry): string => {
     const state = availability[entry.value];
-    if (entry.value === "comfy") return activeComfy ? t(comfyDisplayMessageKey(comfyDisplay, snapshot)) : state.reason;
+    if (providerFacts(entry.value)?.runtime) return activeComfy ? t(comfyDisplayMessageKey(comfyDisplay, snapshot)) : state.reason;
     return state.ok ? t("provider.statusReady") : state.reason;
   };
 
@@ -98,11 +98,11 @@ export function ProviderStatusSelect({ mcpProviders }: { mcpProviders: McpProvid
         const state = availability[entry.value];
         return {
           value: `${CORE_PREFIX}${entry.value}`,
-          searchText: `${entry.provider} ${entry.value === "comfy" ? t("comfy.display.localMethod") : entry.method}`,
+          searchText: `${entry.provider} ${providerFacts(entry.value)?.runtime ? t("comfy.display.localMethod") : entry.method}`,
           label: (
             <span className="provider-option">
-              <Dot tone={entry.value === "comfy" && activeComfy ? comfyTone : state.ok ? "ok" : "bad"} />
-              <span>{entry.provider} {entry.value === "comfy" ? t("comfy.display.localMethod") : entry.method}</span>
+              <Dot tone={providerFacts(entry.value)?.runtime && activeComfy ? comfyTone : state.ok ? "ok" : "bad"} />
+              <span>{entry.provider} {providerFacts(entry.value)?.runtime ? t("comfy.display.localMethod") : entry.method}</span>
             </span>
           ),
           sub: coreStatusText(entry),
@@ -129,7 +129,7 @@ export function ProviderStatusSelect({ mcpProviders }: { mcpProviders: McpProvid
     ? mcpProviders.find((record) => record.id === mcpProvider) ?? null
     : null;
 
-  const isLocalComfy = selectedCore?.value === "comfy";
+  const isLocalComfy = providerFacts(selectedCore?.value)?.runtime;
   const statusText = isLocalComfy
     ? t(comfyDisplayMessageKey(comfyDisplay, snapshot))
     : selectedCore
@@ -145,7 +145,7 @@ export function ProviderStatusSelect({ mcpProviders }: { mcpProviders: McpProvid
       ? mcpTone(selectedRecord)
       : "bad";
   const authText = selectedCore
-    ? selectedCore.value === "comfy" ? t("comfy.display.localMethod") : selectedCore.method
+    ? providerFacts(selectedCore.value)?.runtime ? t("comfy.display.localMethod") : selectedCore.method
     : "MCP";
 
   const onChange = (value: string) => {
@@ -156,7 +156,7 @@ export function ProviderStatusSelect({ mcpProviders }: { mcpProviders: McpProvid
       const state = availability[next];
       // ComfyUI has no credential gate: selecting it must remain possible so
       // the user can reach the existing workflow manager and configure it.
-      if (next === "comfy") {
+      if (providerFacts(next)?.runtime) {
         setProvider(next);
         return;
       }

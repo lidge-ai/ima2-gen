@@ -1,3 +1,4 @@
+import { providerFacts } from "../../generated/providers";
 import { useRef } from "react";
 import { getAllPresets } from "../../lib/presets";
 import type { TrayItem } from "../../lib/referenceTray";
@@ -50,7 +51,7 @@ export function HomePromptComposer({ providerAvailability }: HomePromptComposerP
   const selectedIdSet = new Set(selectedPresetIds);
   const selectedPresets = getAllPresets().filter((preset) => selectedIdSet.has(preset.id));
   const isGenerating = activeGenerations > 0;
-  const isNai = provider === "nai";
+  const isNai = providerFacts(provider)?.novelControls;
   const submitPrompt = () => {
     if (isGenerating || prompt.trim().length === 0) return;
     void generate();
@@ -62,10 +63,10 @@ export function HomePromptComposer({ providerAvailability }: HomePromptComposerP
     return {
       value: providerValue,
       label,
-      sub: providerValue === "comfy" ? availability.reason : availability.ok ? t("readiness.ready") : availability.reason,
+      sub: providerFacts(providerValue)?.runtime ? availability.reason : availability.ok ? t("readiness.ready") : availability.reason,
       // ComfyUI is selectable even before a workflow is observed so the user
       // can reach its existing Settings manager and configure the local lane.
-      disabled: !availability.ok && providerValue !== "comfy",
+      disabled: !availability.ok && !providerFacts(providerValue)?.runtime,
     } satisfies SelectItem<Provider>;
   });
 

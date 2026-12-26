@@ -42,10 +42,10 @@ function declaration(selector: string, prop: string, value: string, scope = "", 
 const locales = ["en", "ko", "zh-Hans", "zh-Hant"] as const;
 
 test("nai conditionally activates dual prompt wrappers in classic and home", () => {
-  assert.match(classic, /const isNai = provider === "nai"/);
+  assert.match(classic, /const isNai = providerFacts\(provider\)\?\.novelControls/);
   assert.match(classic, /isNai \? " composer__prompt-panes--dual" : ""/);
   assert.match(home, /isNai \? " home-prompt__panes--dual" : ""/);
-  assert.match(negative, /if \(provider !== "nai"\) return null/);
+  assert.match(negative, /if \(!providerFacts\(provider\)\?\.novelControls\) return null/);
   for (const selector of [".composer__prompt-panes", ".composer__prompt-pane", ".home-prompt__panes", ".home-prompt__pane"]) {
     declaration(selector, "display", "contents");
   }

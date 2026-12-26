@@ -1,3 +1,4 @@
+import { providerFacts } from "../../generated/providers";
 import { postEdit } from "../../lib/api";
 import { complexityRequestField, isImageToolModel } from "../../lib/imageModels";
 import { blobToDataUrl } from "../../lib/canvas/maskRenderer";
@@ -34,7 +35,7 @@ export async function editWithMarkup(a: MarkupArgs): Promise<void> {
   const imageElement = a.imageElementRef.current;
   const displayImage = a.canvasDisplayImage;
   if (!imageElement || !displayImage || !(a.annotations.paths.length || a.annotations.boxes.length)) return;
-  if (a.provider !== "api" || !isImageToolModel(a.imageToolModel)) return;
+  if (!providerFacts(a.provider)?.imageTools || !isImageToolModel(a.imageToolModel)) return;
   a.setIsEditingWithMarkup(true);
   try {
     const markup = await blobToDataUrl(await renderMarkupLayer({

@@ -1,3 +1,4 @@
+import { providerFacts } from "../generated/providers";
 import { useEffect, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { GIF_FRAME_COUNT_RANGE, GIF_FRAME_DURATION_RANGE, isImage26ToolModel } from "../lib/imageModels";
@@ -44,7 +45,7 @@ export function ImageOutputControls() {
   const frameCount = useAppStore((s) => s.gifFrameCount);
   const frameDurationMs = useAppStore((s) => s.gifFrameDurationMs);
   const setImageOutput = useAppStore((s) => s.setImageOutput);
-  if (provider !== "api" || !isImage26ToolModel(imageToolModel)) return null;
+  if (!providerFacts(provider)?.imageTools || !isImage26ToolModel(imageToolModel)) return null;
   const items: Array<{ value: ImageOutputKind; label: string; sub?: string }> = [
     { value: "still", label: t("imageOutput.still") },
     { value: "gif", label: t("imageOutput.gif") },

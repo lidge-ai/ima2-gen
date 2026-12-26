@@ -236,3 +236,20 @@ test("api normalizes errors without a provider prefix", () => {
     code: "UNKNOWN", message: "unknown failure", retryable: false,
   });
 });
+
+test("generated UI facts agree with all lane limits, catalog sources and key modes", async () => {
+  const { providerFacts } = await import("../ui/src/generated/providers.ts");
+  for (const { id } of REGISTRY) {
+    const lane = getProvider(id);
+    const facts = providerFacts(id);
+    assert.ok(facts);
+    assert.deepEqual(facts.limits, lane.limits);
+    assert.equal(facts.runtime, lane.catalogAccess === "runtime");
+    assert.equal(facts.staticVideo, lane.models.some(model => model.kind === "video"));
+    assert.equal(facts.novelControls, id === "nai");
+    assert.equal(facts.singleOutput, id === "nai");
+    assert.equal(facts.imageTools, id === "api");
+    assert.equal(facts.xai, id === "grok" || id === "grok-api");
+  }
+  assert.equal(providerFacts("__proto__"), undefined);
+});

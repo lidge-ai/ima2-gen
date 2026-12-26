@@ -1,7 +1,7 @@
 import { normalizeImageQuality } from "../lib/imageModels";
 import { saveGenerationDefaultsPatch } from "./storePersistence";
 import type { ImageModel, Provider } from "../types";
-import { isCoreProviderId } from "../generated/providers";
+import { providerFacts, isCoreProviderId } from "../generated/providers";
 import {
   providerForImageModel, reconcileCoreSelection, rememberCoreSelection, selectCoreProvider,
   type CoreSelectionState,
@@ -32,7 +32,7 @@ function commitSelection(
   saveCoreSelectionMemory(memory);
   persistCoreSelection(next);
   set((state) => {
-    const imageToolModel = next.provider === "api" ? state.imageToolModel : null;
+    const imageToolModel = providerFacts(next.provider)?.imageTools ? state.imageToolModel : null;
     const quality = normalizeImageQuality(next.provider, imageToolModel, state.quality);
     saveGenerationDefaultsPatch({ imageToolModel, quality });
     return { ...next, imageToolModel, quality };
@@ -59,7 +59,7 @@ export function setCoreImageSelection(model: ImageModel, set: StoreSet, get: Sto
 export function setCoreVideoSelection(model: string | undefined, set: StoreSet, get: StoreGet): void {
   const current = currentSelection(get);
   const next = reconcileCoreSelection({
-    provider: current.provider === "grok-api" ? "grok-api" : "grok",
+    provider: providerFacts(current.provider)?.xaiKey ? "grok-api" : "grok",
     imageModel: current.imageModel,
     videoModelSelected: normalizeVideoModelValue(model) || GROK_VIDEO_MODEL_15,
   });
