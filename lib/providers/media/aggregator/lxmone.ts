@@ -21,6 +21,7 @@ import { checkVendorOptions, inputToUrl, inputsWithRole, mimeFromUrl, requirePro
 import { LXMONE_CATALOG, LXMONE_DOCS_URL, LXMONE_SPECS, type LxmoneModelMeta } from "./lxmone/catalog.js";
 import {
   DEFAULT_VIDEO_POLL_MS,
+  LXMONE_ORIGIN,
   LXMONE_PREFIX,
   assertSafeHttpsUrl,
   downloadVideoContentFallback,
@@ -233,6 +234,7 @@ async function submitVideo(ctx: MediaAdapterContext, entry: LxmoneModelMeta, req
 
 function extractDirectVideoUrl(data: Record<string, unknown>): string | undefined {
   const direct = asString(data.video_url) ?? asString(data.url)
+    ?? asString(asRecord(data.metadata).direct_url)
     ?? asString(asRecord(data.output).video_url) ?? asString(asRecord(data.output).url);
   if (direct) return direct;
   const list = [...asArray(data.outputs), ...asArray(data.data)];
@@ -243,6 +245,17 @@ function extractDirectVideoUrl(data: Record<string, unknown>): string | undefine
     if (u) return u;
   }
   return undefined;
+}
+
+function isAuthenticatedContentRef(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (/^\/v1\/videos\/[^/?#]+\/content\/?(?:\?.*)?$/.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.origin === LXMONE_ORIGIN && /^\/v1\/videos\/[^/?#]+\/content\/?$/.test(parsed.pathname);
+  } catch {
+    return false;
+  }
 }
 
 function terminalFailure(state: string, data: Record<string, unknown>, apiKey: string): MediaJobState {
@@ -292,7 +305,7 @@ async function pollVideo(ctx: MediaAdapterContext, job: MediaJobRef): Promise<Me
     };
   }
   const directUrl = extractDirectVideoUrl(data);
-  if (directUrl) {
+  if (directUrl && !isAuthenticatedContentRef(directUrl)) {
     const safeUrl = assertSafeHttpsUrl(directUrl, apiKey, "video output");
     return {
       status: "succeeded",

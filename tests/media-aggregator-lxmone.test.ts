@@ -287,6 +287,34 @@ test("video /content fallback uses manual redirects, strips Authorization on CDN
   assert.equal(calls[2]?.url, "https://cdn.media.example/video.mp4?sig=abc");
   assert.equal(calls[2]?.redirect, "manual");
   assert.equal(calls[2]?.headers.authorization, undefined);
+
+  // Relative /v1/videos/{id}/content and absolute https://lxmone.xyz/v1/videos/{id}/content
+  // route through the authenticated /content fallback, while metadata.direct_url returns directly.
+  for (const contentUrl of ["/v1/videos/vid_rel/content", "https://lxmone.xyz/v1/videos/vid_rel/content"]) {
+    const rel = makeFakeFetch([
+      () => jsonResp({ id: "vid_rel", status: "completed", url: contentUrl }, 200),
+      () => new Response("", { status: 302, headers: { location: "https://cdn.media.example/rel.mp4" } }),
+      () => new Response(MP4, { status: 200, headers: { "content-type": "video/mp4" } }),
+    ]);
+    const res = await adapter.poll(rel.ctx, { providerJobId: "vid_rel" });
+    assert.equal(res.status, "succeeded");
+    if (res.status === "succeeded") assert.deepEqual(res.outputs[0]?.bytes, MP4);
+    assert.equal(rel.calls[1]?.url, `${API}/videos/vid_rel/content`);
+    assert.equal(rel.calls[1]?.redirect, "manual");
+    assert.equal(rel.calls[1]?.headers.authorization, `Bearer ${KEY}`);
+    assert.equal(rel.calls[2]?.headers.authorization, undefined);
+  }
+
+  const metaDirect = makeFakeFetch([
+    () => jsonResp({ id: "vid_meta_direct", status: "completed", metadata: { direct_url: "https://cdn.media.example/direct.mp4" } }, 200),
+  ]);
+  const directRes = await adapter.poll(metaDirect.ctx, { providerJobId: "vid_meta_direct" });
+  assert.equal(directRes.status, "succeeded");
+  if (directRes.status === "succeeded") {
+    assert.equal(directRes.outputs[0]?.url, "https://cdn.media.example/direct.mp4");
+    assert.equal(directRes.outputs[0]?.downloadHeaders, undefined);
+    assert.equal(directRes.outputs[0]?.downloadPolicy?.enforceSsrf, true);
+  }
 });
 
 test("video /content fallback rejects non-HTTPS redirects, metadata IPs, and invalid MP4 payloads", async () => {
