@@ -166,6 +166,7 @@ _Tests considered "runtime-importing" if they import from `../lib/`, `../routes/
 - `tests/media-adapter-contract.test.ts`
 - `tests/media-aggregator-atlascloud.test.ts`
 - `tests/media-aggregator-fal.test.ts`
+- `tests/media-aggregator-lxmone.test.ts`
 - `tests/media-aggregator-openrouter.test.ts`
 - `tests/media-aggregator-replicate.test.ts`
 - `tests/media-aggregator-sume.test.ts`
