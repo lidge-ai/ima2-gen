@@ -84,6 +84,7 @@ export const VENDOR_NAMES: Readonly<Record<string, string>> = {
   replicate: "Replicate",
   atlascloud: "AtlasCloud",
   sume: "Sume",
+  lxmone: "lxmone.xyz",
   // A registered ComfyUI workflow runs on the person's own machine; no logo file, so a letter mark.
   comfy: "ComfyUI",
 };

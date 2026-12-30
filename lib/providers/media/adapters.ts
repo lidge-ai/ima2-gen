@@ -33,6 +33,7 @@ import { adapter as atlascloud } from "./aggregator/atlascloud.js";
 import { adapter as replicate } from "./aggregator/replicate.js";
 import { adapter as openrouter } from "./aggregator/openrouter.js";
 import { adapter as wavespeed } from "./aggregator/wavespeed.js";
+import { adapter as lxmone } from "./aggregator/lxmone.js";
 import { adapter as comfyLocal } from "./local/comfy.js";
 import { adapter as openaiOauth } from "./session/openaiOauth.js";
 import { adapter as xaiOauth } from "./session/xaiOauth.js";
@@ -54,7 +55,7 @@ export const BUILTIN_MEDIA_ADAPTERS: readonly MediaProviderAdapter[] = [
   // L4 direct image
   bfl, ideogram, recraft, imagineart, topazImage, stability, openai,
   // L1 aggregators (after every direct route)
-  fal, replicate, wavespeed, openrouter, atlascloud, sume,
+  fal, replicate, wavespeed, openrouter, atlascloud, sume, lxmone,
   // Local routes (the user's own server): keyless, with a catalog that changes while the server runs
   comfyLocal,
   // Signed-in OAuth session routes (ChatGPT / Grok): billed to the user's account
